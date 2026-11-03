@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: portability-config
+  namespace: portabilidade
+data:
+  # Dev: permit-all. Produção: jwt + issuer no Secret.
+  bff-security-mode: "permit-all"
+  bff-cors-allowed-origins: "http://portabilidade.local"
+  bff-rate-limit-per-minute: "120"
+  feature-batch-queue: "false"
+  batch-ttl-minutes: "1440"
+  # Bases novas: false evita o falso positivo 11→10 dígitos.
+  legacy-mobile-fallback: "false"
+  duckdb-pool-size: "4"

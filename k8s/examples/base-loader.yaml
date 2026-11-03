@@ -1,0 +1,24 @@
+# Pod temporário para carregar a base DuckDB no PVC local (decisão da Fase 2).
+# Uso:
+#   kubectl -n portabilidade apply -f k8s/examples/base-loader.yaml
+#   kubectl -n portabilidade exec base-loader -- mkdir -p /data/base_portabilidade /data/saida /data/uploads /data/logs
+#   kubectl -n portabilidade cp ./base_portabilidade/portabilidade.duckdb portabilidade/base-loader:/data/base_portabilidade/portabilidade.duckdb
+#   kubectl -n portabilidade exec base-loader -- chown -R 10001:10001 /data
+#   kubectl -n portabilidade delete pod base-loader
+apiVersion: v1
+kind: Pod
+metadata:
+  name: base-loader
+  namespace: portabilidade
+spec:
+  containers:
+    - name: loader
+      image: busybox:1.36
+      command: ["sh", "-c", "sleep 3600"]
+      volumeMounts:
+        - name: data
+          mountPath: /data
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: portability-data

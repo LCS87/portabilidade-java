@@ -196,7 +196,7 @@ Os volumes mapeiam:
 
 | Host | Container | Uso |
 |------|-----------|-----|
-| `./base_portabilidade` | `/app/base_portabilidade` | Base DuckDB (montada rw — ver nota abaixo) |
+| `./base_portabilidade` | `/app/base_portabilidade` | Base DuckDB (read-only — ver nota abaixo) |
 | `./entrada` | `/app/entrada` | Arquivos de entrada |
 | `./saida` | `/app/saida` | Arquivos de saída (`FINAL_*.csv`) |
 | `./logs` | `/app/logs` | Log da aplicação |
@@ -204,16 +204,16 @@ Os volumes mapeiam:
 | `./Operadoras_completo.csv` | `/app/Operadoras_completo.csv` | Dicionário completo (read-only) |
 | `./prefixos_operadora.json` | `/app/prefixos_operadora.json` | Prefixos (read-only) |
 
-> **Nota importante — base DuckDB:** o volume da base **não** deve ser `:ro`
-> (read-only). O driver DuckDB JDBC precisa de acesso de escrita para criar o
-> arquivo de lock/`-wal` temporário, mesmo em modo somente-leitura. Por isso o
-> `docker-compose.yml` monta `./base_portabilidade` como leitura-escrita (rw).
+> **Nota importante — base DuckDB:** a API/batch abrem a base em
+> `access_mode=read_only`; por isso o volume pode ser montado como `:ro`. O
+> `docker-compose.yml` já monta `./base_portabilidade` como somente-leitura.
+> O índice deve existir no arquivo (criado no provisionamento).
 
 ### 4. Executar via docker run (sem compose)
 
 ```powershell
 docker run --rm `
-  -v ${PWD}/base_portabilidade:/app/base_portabilidade `
+  -v ${PWD}/base_portabilidade:/app/base_portabilidade:ro `
   -v ${PWD}/entrada:/app/entrada `
   -v ${PWD}/saida:/app/saida `
   -v ${PWD}/logs:/app/logs `
@@ -350,10 +350,10 @@ mvn test
 ```
 
 Executa a suíte JUnit 5 de todos os módulos Maven. A contagem varia com a evolução
-do projeto (estado atual: **115 testes**: core, adapters, batch, API e BFF), cobrindo
+do projeto (estado atual: **116 testes**: core, adapters, batch, API e BFF), cobrindo
 normalização, resolução por DuckDB, fallback de prefixo, números inválidos,
-preservação de fixos, CSV RFC 4180, segurança, TTL de jobs, streaming do batch e
-contratos API/BFF.
+preservação de fixos, CSV RFC 4180, segurança, TTL de jobs, concorrência read-only,
+streaming do batch e contratos API/BFF.
 
 Para o build completo com cobertura e smoke de contexto:
 
@@ -438,6 +438,7 @@ ligar as chaves abaixo.
 | `BATCH_TTL_MINUTES` | API | Retenção de jobs/CSVs terminais (padrão 1440). |
 | `BATCH_CLEANUP_INTERVAL_MS` | API | Intervalo da limpeza periódica (padrão 10 min). |
 | `LEGACY_MOBILE_FALLBACK` | API | `false` desliga o fallback 11→10 dígitos. |
+| `DUCKDB_POOL_SIZE` | API | Conexões read-only reutilizáveis; `0` = nº de CPUs (máx. 8). |
 | `HEALTH_DUCKDB_REQUIRED` | API | `true` = readiness DOWN se a base DuckDB sumir. |
 | `FEATURE_BATCH_QUEUE` | API | `true` = fila RabbitMQ; `false` = executor local. |
 
@@ -453,6 +454,58 @@ para não vazar telefone (LGPD).
 
 ---
 
+## Kubernetes (Fase 2)
+
+A decisão da Fase 2 foi **manter a base DuckDB em arquivo local**. Isso significa:
+
+- A API roda com **1 réplica** e estratégia `Recreate`, usando o PVC
+  `portability-data` (`ReadWriteOnce`).
+- BFF e UI podem escalar horizontalmente (HPA incluído).
+- O pool de conexões read-only (`DUCKDB_POOL_SIZE`) melhora a concorrência
+  **dentro** de um pod; não habilita múltiplos pods sobre o mesmo arquivo.
+- Para escalar a API no futuro, troque por snapshot read-only por pod ou Postgres
+  (Fase 2.1 do plano).
+
+Manifests em `k8s/`:
+
+| Arquivo | Conteúdo |
+|---|---|
+| `namespace.yaml` | Namespace `portabilidade` |
+| `configmap.yaml` | Feature flags, rate limit, fallback e pool |
+| `api-deployment.yaml` | PVC, Deployment (1 réplica), Service e probes |
+| `bff-deployment.yaml` | Deployment, Service e HPA |
+| `ui-deployment.yaml` | Deployment, Service e HPA |
+| `ingress.yaml` | Ingress nginx para a UI |
+| `networkpolicy.yaml` | Default-deny + fluxos UI→BFF→API→Rabbit |
+| `examples/` | Secret e pod temporário para carregar a base |
+
+```powershell
+# 1. Crie o Secret (opcional em dev; obrigatório para API key/JWT)
+kubectl -n portabilidade create secret generic portability-secrets `
+  --from-literal=api-key='troque-esta-chave' `
+  --from-literal=bff-jwt-issuer-uri='https://idp.example/realms/portabilidade'
+
+# 2. Aplique os manifests
+kubectl apply -k k8s
+
+# 3. Carregue a base no PVC (o pod da API fica em init até o arquivo existir)
+kubectl -n portabilidade apply -f k8s/examples/base-loader.yaml
+kubectl -n portabilidade exec base-loader -- mkdir -p /data/base_portabilidade /data/saida /data/uploads /data/logs
+kubectl -n portabilidade cp ./base_portabilidade/portabilidade.duckdb portabilidade/base-loader:/data/base_portabilidade/portabilidade.duckdb
+kubectl -n portabilidade exec base-loader -- chown -R 10001:10001 /data
+kubectl -n portabilidade delete pod base-loader
+
+# 4. Acompanhe o rollout
+kubectl -n portabilidade rollout status deploy/portability-api
+kubectl -n portabilidade get pods,hpa,ingress
+```
+
+> A base é lida em `access_mode=read_only`; o índice deve existir no arquivo
+> (criado no provisionamento). O `initContainer` falha de forma explícita se a
+> base não estiver no PVC, em vez de subir um pod vazio.
+
+---
+
 ## Solução de problemas
 
 | Sintoma | Causa provável | Solução |
@@ -460,7 +513,7 @@ para não vazar telefone (LGPD).
 | `Nenhum arquivo encontrado em 'entrada'` | Pasta vazia ou fora do diretório do jar | Coloque `.csv`/`.xlsx` em `entrada/` |
 | Muitos `nao_identificado` | `Operadoras_completo.csv` ausente | Adicione o CSV completo de operadoras |
 | `Erro ao consultar DuckDB` | Caminho/base incorreto ou arquivo travado | Confira `base_portabilidade/portabilidade.duckdb` |
-| `Falha ao consultar DuckDB` só no Docker | Volume da base montado como `:ro` | No compose, monte `./base_portabilidade` como **rw** (sem `:ro`) — o driver DuckDB precisa de escrita para o lock |
+| `Falha ao consultar DuckDB` só no Docker | Base ausente ou permissão do volume | Confira `./base_portabilidade/portabilidade.duckdb`; a base é aberta em `access_mode=read_only` e pode ser montada como `:ro` |
 | Números fixos errados | Usando versão antiga do `PhoneNormalizer` | Recompile com `mvn clean package` |
 | `JAVA_HOME` não definido | Maven não acha o JDK | `$env:JAVA_HOME = "C:\Program Files\Java\jdk-24"` |
 

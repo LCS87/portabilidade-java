@@ -6,12 +6,10 @@ services:
     image: portabilidade-java:latest
     container_name: portabilidade-java
     # Monta a base de portabilidade (grande ~1,6 GB) como volume, evitando
-    # copiá-la para dentro da imagem.
-    # IMPORTANTE: a base NÃO pode ser :ro (read-only) — o driver DuckDB JDBC
-    # precisa de acesso de escrita para criar o lock/-wal temporário, mesmo em
-    # modo somente-leitura. Use rw (padrão).
+    # copiá-la para dentro da imagem. A base é aberta em access_mode=read_only,
+    # então pode ser montada como :ro (o batch não escreve nela).
     volumes:
-      - ./base_portabilidade:/app/base_portabilidade
+      - ./base_portabilidade:/app/base_portabilidade:ro
       - ./entrada:/app/entrada
       - ./saida:/app/saida
       - ./logs:/app/logs
@@ -59,10 +57,12 @@ services:
       BATCH_CLEANUP_INTERVAL_MS: ${BATCH_CLEANUP_INTERVAL_MS:-600000}
       # Fallback legado 11→10 dígitos; false = mais preciso em bases novas.
       LEGACY_MOBILE_FALLBACK: ${LEGACY_MOBILE_FALLBACK:-true}
+      # Pool read-only; 0 = nº de CPUs (máx. 8).
+      DUCKDB_POOL_SIZE: ${DUCKDB_POOL_SIZE:-0}
       # Opcional: mesma chave em API_KEY (API) e BFF_API_KEY (BFF).
       API_KEY: ${API_KEY:-}
     volumes:
-      - ./base_portabilidade:/app/base_portabilidade
+      - ./base_portabilidade:/app/base_portabilidade:ro
       - ./saida:/app/saida
       - ./logs:/app/logs
       - ./Operadoras.csv:/app/Operadoras.csv:ro

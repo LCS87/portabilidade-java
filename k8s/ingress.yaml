@@ -1,0 +1,23 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: portability
+  namespace: portabilidade
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "110m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: portabilidade.local
+      http:
+        paths:
+          # A UI faz proxy same-origin de /bff/ para o Service do BFF.
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: portability-ui
+                port:
+                  number: 80

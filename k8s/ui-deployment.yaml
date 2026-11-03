@@ -1,0 +1,78 @@
+# Fase 2: UI Angular servida por nginx. O nginx faz proxy same-origin de /bff/
+# para o Service do BFF; o Ingress só precisa expor a UI.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: portability-ui
+  namespace: portabilidade
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: portability-ui
+  template:
+    metadata:
+      labels:
+        app: portability-ui
+    spec:
+      containers:
+        - name: ui
+          image: portability-ui:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 80
+              name: http
+          resources:
+            requests: { cpu: "50m", memory: "64Mi" }
+            limits:   { cpu: "250m", memory: "256Mi" }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 80 }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: 80 }
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /var/run
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: portability-ui
+  namespace: portabilidade
+spec:
+  selector: { app: portability-ui }
+  ports:
+    - { name: http, port: 80, targetPort: 80 }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: portability-ui
+  namespace: portabilidade
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: portability-ui
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }

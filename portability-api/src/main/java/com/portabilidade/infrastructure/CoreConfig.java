@@ -68,6 +68,10 @@ public class CoreConfig {
     @Value("${app.data.legacy-mobile-fallback:true}")
     private boolean legacyMobileFallback;
 
+    /** 0 = padrão (nº de CPUs, limitado a 8). */
+    @Value("${app.data.duckdb-pool-size:0}")
+    private int duckdbPoolSize;
+
     private DuckDbPortabilityRepository repositoryRef;
 
     private AppPaths paths() {
@@ -81,7 +85,7 @@ public class CoreConfig {
     // ── adaptadores de saída (ports do core) ────────────────────────────────
 
     /**
-     * Port de consulta: DuckDB (adapter existente, conexão única — Fase 1)
+     * Port de consulta: DuckDB (adapter existente, pool read-only — Fase 2)
      * decorado pelo cache L1 Caffeine quando habilitado. Resultado de
      * portabilidade é estável por horas → TTL alto é seguro e derruba a
      * latência de hot numbers para ~O(1) (meta p95 < 50 ms da Fase 2).
@@ -90,7 +94,7 @@ public class CoreConfig {
     public PortabilityRepository portabilityRepository(MeterRegistry meterRegistry) {
         String db = resolve(duckdbPath, AppPaths::getDuckDbPath);
         log.info("API usando DuckDB em: {}", db);
-        repositoryRef = new DuckDbPortabilityRepository(db, false, legacyMobileFallback);
+        repositoryRef = new DuckDbPortabilityRepository(db, false, legacyMobileFallback, duckdbPoolSize);
         if (!cacheEnabled) {
             return repositoryRef;
         }

@@ -24,7 +24,7 @@ O projeto evoluiu de um batch CLI para uma plataforma com **6 módulos Maven**, 
 
 **Conclusão:** antes de novas features, é preciso uma fase curta de “destravar a entrega” (build, boot, Docker, contrato do batch). Depois, segurança/correção e, por fim, escala/operação. O núcleo de domínio e a arquitetura hexagonal devem ser preservados — o problema não é a base, é o acabamento de produção.
 
-> **Estado atual (2026-11-03):** a Fase 0 foi concluída (build verde, boot, Docker, contrato tipado do batch e fluxo de lote pela UI). A Fase 1 está concluída nos itens de validação/erros, CSV, LGPD, ciclo de vida, domínio, observabilidade e segurança opt-in; restam apenas itens explicitamente adiados (IdP real, rate limit distribuído e logs JSON). Evidências e checklist na seção 9.
+> **Estado atual (2026-11-03):** a Fase 0 foi concluída (build verde, boot, Docker, contrato tipado do batch e fluxo de lote pela UI). A Fase 1 está concluída nos itens de validação/erros, CSV, LGPD, ciclo de vida, domínio, observabilidade e segurança opt-in; restam apenas itens explicitamente adiados (IdP real, rate limit distribuído e logs JSON). A Fase 2 começou pela decisão de manter a base DuckDB local (API com 1 réplica + PVC), pool read-only concorrente e manifests K8s completos; fila durável, versionamento da base e performance realista seguem pendentes. Evidências e checklist nas seções 9 e 10.
 
 ---
 
@@ -164,8 +164,8 @@ BFF WebFlux (portability-bff) ──HTTP──► API REST (portability-api)
 
 | # | Ação | Critério de aceite | Esforço |
 |---|---|---|---|
-| 2.1 | **Decisão do serving DuckDB**: (a) snapshot read-only por pod via initContainer/object storage; (b) Postgres como serving layer e DuckDB só no batch. Recomendo (a) primeiro | ADR aprovado; teste com 2+ réplicas sem lock | 2 d |
-| 2.2 | **Concorrência**: remover `synchronized` global, abrir `read_only`, estratégia de conexão/pool, staging sem CSV temporário quando possível | p95 de consulta concorrente dentro da meta; benchmark antes/depois | 3 d |
+| 2.1 | **Decisão do serving DuckDB**: (a) snapshot read-only por pod via initContainer/object storage; (b) Postgres como serving layer e DuckDB só no batch. **Decisão atual: manter arquivo local com 1 réplica da API + PVC; (a)/(b) ficam para quando houver necessidade de escala horizontal** | ADR aprovado; teste com 2+ réplicas sem lock | 2 d |
+| 2.2 | **Concorrência**: remover `synchronized` global, abrir `read_only`, pool de conexões, staging sem CSV temporário quando possível | p95 de consulta concorrente dentro da meta; benchmark antes/depois | 3 d |
 | 2.3 | **Fila durável**: job store compartilhado (Redis/Postgres), arquivos em S3/MinIO, idempotência, retry/backoff, DLQ, cancelamento, workers escaláveis | Matar worker no meio → job reprocessa/retoma; status visível em qualquer réplica | 4 d |
 | 2.4 | **K8s completo**: PVC/initContainer da base, Secrets/ConfigMaps, Deployments BFF/UI, Ingress, HPA/PDB, securityContext, probes, NetworkPolicy, imagens por digest | `kubectl apply` sobe o stack; rollout e rollback testados | 3 d |
 | 2.5 | **Versionamento da base**: metadados (`base_version`, data ANS, checksum), pipeline de atualização, invalidação de cache, runbook e rollback | Atualização sem downtime; `/info` mostra versão; rollback < 15 min | 2 d |
@@ -219,26 +219,26 @@ BFF WebFlux (portability-bff) ──HTTP──► API REST (portability-api)
 
 ## 6. Métricas de sucesso (Definition of Done)
 
-| Métrica | Hoje | Alvo |
+| Métrica | Hoje (2026-11-03) | Alvo |
 |---|---|---|
-| `mvn clean verify` | vermelho (3 falhas) | verde em Windows/Linux |
-| Boot da API | falha | smoke test no CI |
-| Build Docker (batch/API/BFF/UI) | falha/inexistente | todos verdes no CI |
-| Fluxo de lote na UI | quebrado | E2E upload → progresso → download |
+| `mvn clean verify` | verde (116 testes) | verde em Windows/Linux |
+| Boot da API | smoke test no CI | smoke test no CI |
+| Build Docker (batch/API/BFF/UI) | todos verdes | todos verdes no CI |
+| Fluxo de lote na UI | validado manualmente (upload → progresso → download) | E2E automatizado |
 | Latência consulta (API) | não medida | p95 < 50 ms (cache) / < 200 ms (DuckDB) |
-| Batch 100k | ~250 ms local (sintético) | < 2 s em base realista, com p95 |
+| Batch 100k | ~220 ms local (sintético) | < 2 s em base realista, com p95 |
 | Disponibilidade | não medida | 99,5% |
 | Jobs de batch com sucesso | não medido | > 99% |
-| Cobertura | só core ≥ 70% | core 85%, adapters 75%, api/bff 70%, UI 60% |
-| Segurança | sem auth | 401/403 testados; 0 CVE crítica |
-| LGPD | telefone completo em UI/localStorage | PII mascarada, retenção e auditoria |
-| Atualização da base | manual | < 1 h, com rollback < 15 min |
+| Cobertura | core ≥ 70%; API/BFF medidas | core 85%, adapters 75%, api/bff 70%, UI 60% |
+| Segurança | API key/JWT opt-in; rate limit local | 401/403 testados; IdP real; 0 CVE crítica |
+| LGPD | PII mascarada; sem localStorage | retenção e auditoria formais |
+| Atualização da base | manual (PVC) | < 1 h, com rollback < 15 min |
 
 ---
 
 ## 7. Decisões pendentes e riscos
 
-1. **Serving do DuckDB (maior decisão):** arquivo local não escala para 2+ réplicas. Recomendo começar com **snapshot read-only por pod** (initContainer/object storage) e reavaliar **Postgres** quando houver tráfego online relevante. Não migrar os dois ao mesmo tempo.
+1. **Serving do DuckDB (decisão tomada em 2026-11-03):** manter **arquivo local** com PVC e 1 réplica da API. Snapshot read-only por pod e Postgres ficam como evolução futura (2.1), quando houver necessidade real de escala horizontal. Não migrar os dois ao mesmo tempo.
 2. **Provedor de identidade:** Keycloak interno, Azure AD, Auth0 ou JWT próprio? Isso define o esforço da Fase 1.1.
 3. **Fila vs polling:** RabbitMQ já existe, mas o job store é em memória. Sem estado compartilhado + object storage, a fila não entrega durabilidade real.
 4. **Base de 55,9 M / ~1,6–2,8 GB:** cold start, memória e lock do DuckDB impactam o desenho de pods. Medir antes de definir requests/limits.
@@ -266,7 +266,7 @@ Ao final da Fase 0, o sistema estará **verde, buildável, executável e demonst
 
 | # | Item | Status | Evidência |
 |---|---|---|---|
-| 0.1 | Testes e build verdes | ✅ | `mvn -B -ntp clean verify` → 115 testes, 0 falhas |
+| 0.1 | Testes e build verdes | ✅ | `mvn -B -ntp clean verify` → 116 testes, 0 falhas |
 | 0.2 | Boot da API/BFF | ✅ | smoke `@SpringBootTest`; `/actuator/health` UP sem Rabbit |
 | 0.3 | Dockerfiles + compose | ✅ | `docker compose build`; stack API/BFF/UI/RabbitMQ validada |
 | 0.4 | Contrato do batch BFF↔UI | ✅ | records tipados (`jobId`, `status`, `processados`, `total`, `erros`, `progressoPct`) |
@@ -298,7 +298,7 @@ Ao final da Fase 0, o sistema estará **verde, buildável, executável e demonst
 ### Comandos de verificação
 
 ```powershell
-# Backend (115 testes)
+# Backend (116 testes)
 mvn -B -ntp clean verify
 
 # Frontend (6 testes headless + build de produção)
@@ -307,4 +307,43 @@ npm test -- --watch=false --browsers=ChromeHeadless
 npm run build -- --configuration production
 ```
 
-**Resultado:** backend `BUILD SUCCESS` (core 43, adapters 16, batch 6, API 32, BFF 18); UI `6 SUCCESS` e bundle inicial de 269,90 kB (77,28 kB transferidos).
+**Resultado:** backend `BUILD SUCCESS` (core 43, adapters 17, batch 6, API 32, BFF 18); UI `6 SUCCESS` e bundle inicial de 269,90 kB (77,28 kB transferidos).
+
+---
+
+## 10. Fase 2 — decisão e primeiros entregáveis (2026-11-03)
+
+### Decisão de serving
+
+**Manter o arquivo DuckDB local**, com PVC `ReadWriteOnce` e **1 réplica da API**
+(estratégia `Recreate`). O BFF e a UI escalam horizontalmente. Snapshot read-only
+por pod e Postgres ficam documentados como caminhos futuros (2.1), sem bloquear a
+entrega atual.
+
+### Entregue
+
+| Item | Status | Evidência |
+|---|---|---|
+| 2.2 Concorrência in-process | ✅ | Pool de conexões `access_mode=read_only`, remoção do `synchronized` global, `DUCKDB_POOL_SIZE`; teste com 16 consultas concorrentes e benchmark 100k em ~220 ms |
+| 2.4 K8s | 🟡 | PVC, initContainer que falha se a base sumir, API 1 réplica/Recreate, BFF/UI com HPA, Ingress, ConfigMap, Secret de exemplo, NetworkPolicy, probes e `securityContext` |
+| 2.3 Fila durável | ⬜ | Ainda usa job store em memória + RabbitMQ opcional; requer Redis/Postgres + object storage |
+| 2.5 Versionamento da base | ⬜ | Sem checksum/data ANS/rollback no PVC |
+| 2.6 Performance realista | ⬜ | Benchmark sintético; falta k6/JMH com base de 55,9 M |
+
+### Validação K8s
+
+```powershell
+kubectl kustomize k8s | python -c "import sys,yaml; docs=list(yaml.safe_load_all(sys.stdin)); print(len(docs), 'recursos')"
+# 21 recursos
+```
+
+> A validação foi offline (kustomize + parse YAML); não houve `kubectl apply`
+> contra um cluster real. O PVC precisa ser populado com a base antes do rollout
+> (ver `k8s/examples/base-loader.yaml` e README).
+
+### Próximos passos da Fase 2
+
+1. Fila durável (2.3): job store compartilhado + arquivos em S3/MinIO.
+2. Versionamento da base (2.5): checksum, data ANS e rollback.
+3. Performance realista (2.6): k6/JMH com base de produção.
+4. Se a escala horizontal da API for necessária, executar 2.1 (snapshot por pod).

@@ -21,6 +21,10 @@ import java.sql.Statement;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -78,6 +82,32 @@ class AdaptersIntegrationTest {
             Map<Long, String> result = repo.findOperatorsByPhoneNumbers(List.of(11933334444L));
             assertFalse(result.containsKey(11933334444L),
                     "com fallback desligado o celular de 11d não pode casar com o fixo de 10d");
+        }
+    }
+
+    @Test
+    @DisplayName("DuckDB: pool read-only suporta consultas concorrentes")
+    void duckDbConcurrentReadOnlyPool() throws Exception {
+        Path db = tmp.resolve("concorrente.duckdb");
+        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:" + db)) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("CREATE TABLE portabilidade (telefone BIGINT, rn1 VARCHAR)");
+                st.execute("INSERT INTO portabilidade VALUES (11999999999, 'VIVO')");
+            }
+        }
+
+        try (var repo = new DuckDbPortabilityRepository(db.toString(), false, true, 4);
+             ExecutorService workers = Executors.newFixedThreadPool(8)) {
+            List<Future<Map<Long, String>>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < 16; i++) {
+                futures.add(workers.submit(() -> repo.findOperatorsByPhoneNumbers(
+                        List.of(11999999999L, 11888888888L))));
+            }
+            for (Future<Map<Long, String>> future : futures) {
+                Map<Long, String> result = future.get(30, TimeUnit.SECONDS);
+                assertEquals("VIVO", result.get(11999999999L));
+                assertFalse(result.containsKey(11888888888L));
+            }
         }
     }
 

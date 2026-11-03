@@ -59,6 +59,8 @@ app:
     # duckdb-path / operadores-csv / prefixos-json: override explícito (opcional)
     # Fallback legado 11→10 dígitos para celulares antigos; false = mais preciso.
     legacy-mobile-fallback: ${LEGACY_MOBILE_FALLBACK:true}
+    # Pool de conexões read-only; 0 = nº de CPUs (máx. 8).
+    duckdb-pool-size: ${DUCKDB_POOL_SIZE:0}
   cache:
     enabled: true
     ttl-minutes: 360
