@@ -8,7 +8,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
@@ -121,7 +120,7 @@ public class CsvOutputWriter {
             StringBuilder hl = new StringBuilder();
             for (int i = 0; i < headers.length; i++) {
                 if (i > 0) hl.append(separator);
-                hl.append(escapeField(headers[i]));
+                hl.append(escapeField(headers[i], separator));
             }
             writer.write(hl.toString());
             writer.newLine();
@@ -138,7 +137,7 @@ public class CsvOutputWriter {
                 StringBuilder hl = new StringBuilder();
                 for (int i = 0; i < headers.length; i++) {
                     if (i > 0) hl.append(separator);
-                    hl.append(escapeField(headers[i]));
+                    hl.append(escapeField(headers[i], separator));
                 }
                 writer.write(hl.toString());
                 writer.newLine();
@@ -148,7 +147,7 @@ public class CsvOutputWriter {
             for (String h : headers) {
                 if (i++ > 0) line.append(separator);
                 Object v = row.get(h);
-                line.append(escapeField(v == null ? "" : v.toString()));
+                line.append(escapeField(v == null ? "" : v.toString(), separator));
             }
             writer.write(line.toString());
             writer.newLine();
@@ -176,17 +175,39 @@ public class CsvOutputWriter {
 
         @Override
         public void close() throws IOException {
-            if (!closed) writer.close();
+            if (!closed) {
+                writer.close();
+                closed = true;
+            }
         }
     }
 
     /**
-     * Escapa um campo CSV: se contiver ; ou " ou quebra de linha, envolve em aspas.
+     * Escapa um campo CSV (aspas/sepatador/quebra de linha) e neutraliza
+     * fórmulas de planilha (CSV injection) sem alterar telefones com +55.
      */
-    private static String escapeField(String value) {
+    private static String escapeField(String value, char separator) {
         if (value == null) return "";
-        if (value.indexOf(SEPARATOR) >= 0 || value.indexOf('"') >= 0 || value.contains("\n")) {
-            return "\"" + value.replace("\"", "\"\"") + "\"";
+        String safe = neutralizeFormula(value);
+        if (safe.indexOf(separator) >= 0 || safe.indexOf('"') >= 0
+                || safe.indexOf('\n') >= 0 || safe.indexOf('\r') >= 0) {
+            return "\"" + safe.replace("\"", "\"\"") + "\"";
+        }
+        return safe;
+    }
+
+    private static String neutralizeFormula(String value) {
+        String trimmed = value.stripLeading();
+        if (trimmed.isEmpty()) {
+            return value;
+        }
+        char first = trimmed.charAt(0);
+        if (first == '=' || first == '@' || first == '\t' || first == '\r') {
+            return "'" + value;
+        }
+        if ((first == '+' || first == '-')
+                && !trimmed.matches("[+-]?\\d[\\d\\s().-]*")) {
+            return "'" + value;
         }
         return value;
     }

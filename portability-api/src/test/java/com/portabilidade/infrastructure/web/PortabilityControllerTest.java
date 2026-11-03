@@ -55,8 +55,8 @@ class PortabilityControllerTest {
                         .content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.itens.length()").value(2))
-                .andExpect(jsonPath("$.itens[0].numero").value("(11) 99999-9999"))
-                .andExpect(jsonPath("$.itens[0].telefoneNormalizado").value("11999999999"))
+                .andExpect(jsonPath("$.itens[0].numero").value("(11) *****-9999"))
+                .andExpect(jsonPath("$.itens[0].telefoneNormalizado").value("(11) *****-9999"))
                 .andExpect(jsonPath("$.itens[0].operadora").value("CLARO"))
                 .andExpect(jsonPath("$.itens[0].fonte").value("portabilidade"))
                 .andExpect(jsonPath("$.itens[1].fonte").value("invalido"));

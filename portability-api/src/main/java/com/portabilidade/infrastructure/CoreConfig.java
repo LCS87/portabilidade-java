@@ -15,6 +15,7 @@ import com.portabilidade.service.PhoneNormalizer;
 import com.portabilidade.service.PortabilityResolutionService;
 import com.portabilidade.service.resolver.PortabilityRepository;
 import com.portabilidade.service.resolver.PrefixResolver;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,6 +61,13 @@ public class CoreConfig {
     @Value("${app.cache.max-size:500000}")
     private long cacheMaxSize;
 
+    /**
+     * Fallback legado 11→10 dígitos para celulares antigos. Pode colidir com um
+     * fixo real; em bases novas prefira desligar (LEGACY_MOBILE_FALLBACK=false).
+     */
+    @Value("${app.data.legacy-mobile-fallback:true}")
+    private boolean legacyMobileFallback;
+
     private DuckDbPortabilityRepository repositoryRef;
 
     private AppPaths paths() {
@@ -79,10 +87,10 @@ public class CoreConfig {
      * latência de hot numbers para ~O(1) (meta p95 < 50 ms da Fase 2).
      */
     @Bean
-    public PortabilityRepository portabilityRepository() {
+    public PortabilityRepository portabilityRepository(MeterRegistry meterRegistry) {
         String db = resolve(duckdbPath, AppPaths::getDuckDbPath);
         log.info("API usando DuckDB em: {}", db);
-        repositoryRef = new DuckDbPortabilityRepository(db);
+        repositoryRef = new DuckDbPortabilityRepository(db, false, legacyMobileFallback);
         if (!cacheEnabled) {
             return repositoryRef;
         }
@@ -92,7 +100,7 @@ public class CoreConfig {
                 .recordStats()
                 .build();
         log.info("Cache L1 Caffeine ativo: maxSize={}, ttl={}min", cacheMaxSize, cacheTtlMinutes);
-        return new CachedPortabilityRepository(repositoryRef, l1);
+        return new CachedPortabilityRepository(repositoryRef, l1, meterRegistry);
     }
 
     @Bean

@@ -102,6 +102,28 @@ class PortabilityResolutionServiceTest {
     }
 
     @Test
+    @DisplayName("0800 não perde o zero e usa prefixo, sem consultar a base BIGINT")
+    void serviceNumberUsesPrefixWithoutDatabase() {
+        when(prefixResolver.resolve("08001234567")).thenReturn("ATENDIMENTO");
+
+        ProcessResult result = service.processNumbers(List.of("0800 123 4567"));
+
+        assertEquals("ATENDIMENTO", result.operatorFor("0800 123 4567"));
+        assertEquals("prefixo", result.sourceFor("0800 123 4567"));
+        verifyNoInteractions(repository);
+    }
+
+    @Test
+    @DisplayName("0800 sem prefixo é nao_identificado, não inválido")
+    void serviceNumberWithoutPrefixIsNotInvalid() {
+        when(prefixResolver.resolve("08001234567")).thenReturn(null);
+
+        ProcessResult result = service.processNumbers(List.of("0800 123 4567"));
+
+        assertEquals("nao_identificado", result.sourceFor("0800 123 4567"));
+    }
+
+    @Test
     @DisplayName("Lista mista: válido portabilidade, válido prefixo, inválido")
     void mixedList() {
         when(repository.findOperatorsByPhoneNumbers(anyList()))

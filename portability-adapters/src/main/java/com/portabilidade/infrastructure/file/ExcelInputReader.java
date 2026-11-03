@@ -8,7 +8,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xml.sax.Attributes;
 import org.xml.sax.InputSource;
-import org.xml.sax.SAXException;
 import org.xml.sax.helpers.DefaultHandler;
 
 import javax.xml.parsers.SAXParser;
@@ -16,6 +15,7 @@ import javax.xml.parsers.SAXParserFactory;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.util.*;
 
 /**
@@ -34,9 +34,10 @@ public class ExcelInputReader implements InputFileReader {
 
     private static final Logger log = LoggerFactory.getLogger(ExcelInputReader.class);
 
-    private static final List<String> PHONE_COLUMN_ALIASES = List.of(
-            "telefone", "fone", "celular", "numero", "número", "tel",
-            "phone", "mobile", "msisdn", "ddd_numero", "nr_telefone"
+    private static final Set<String> PHONE_COLUMN_ALIASES = Set.of(
+            "telefone", "fone", "celular", "numero", "tel", "phone", "mobile",
+            "msisdn", "ddd_numero", "nr_telefone", "numero_telefone",
+            "telefone_fixo", "telefone_celular", "fone_celular"
     );
 
     @Override
@@ -48,14 +49,15 @@ public class ExcelInputReader implements InputFileReader {
     public List<Map<String, String>> read(String filePath) {
         // Compatibilidade: materializa o stream em lista.
         List<Map<String, String>> rows = new ArrayList<>();
-        Iterator<Map<String, String>> it = stream(filePath);
-        while (it.hasNext()) rows.add(it.next());
+        try (CloseableRowIterator it = stream(filePath)) {
+            while (it.hasNext()) rows.add(it.next());
+        }
         log.info("Excel lido: {} linhas de '{}'", rows.size(), Path.of(filePath).getFileName());
         return rows;
     }
 
     @Override
-    public Iterator<Map<String, String>> stream(String filePath) {
+    public CloseableRowIterator stream(String filePath) {
         Path path = Path.of(filePath);
         if (!Files.exists(path)) {
             throw new DataLoadingException("Arquivo não encontrado: " + filePath);
@@ -68,7 +70,7 @@ public class ExcelInputReader implements InputFileReader {
             XSSFReader.SheetIterator sheets = (XSSFReader.SheetIterator) reader.getSheetsData();
             if (!sheets.hasNext()) {
                 pkg.close();
-                return Collections.emptyIterator();
+                return new EmptyRowIterator();
             }
             InputStream sheetStream = sheets.next();
             return new StreamingSheet(sst, pkg, sheetStream, path);
@@ -84,31 +86,41 @@ public class ExcelInputReader implements InputFileReader {
      * comunicando-se por mailbox sincronizado (backpressure natural — o parser
      * bloqueia quando o consumidor não pede a próxima linha).
      */
-    private static final class StreamingSheet implements Iterator<Map<String, String>> {
+    private static final class StreamingSheet implements CloseableRowIterator {
         private final Queue<Map<String, String>> mailbox = new ArrayDeque<>();
         private final Object lock = new Object();
+        private final InputStream sheetStream;
+        private final OPCPackage pkg;
+        private final Thread parserThread;
         private volatile Throwable error;
         private volatile boolean eof;
+        private volatile boolean cancelled;
         private Map<String, String> nextRow;
 
         StreamingSheet(SharedStrings sst, OPCPackage pkg, InputStream sheetStream, Path path) {
-            Thread.ofVirtual().name("excel-stream-" + path.getFileName()).start(() -> {
-                try {
-                    SAXParserFactory factory = SAXParserFactory.newInstance();
-                    factory.setNamespaceAware(true);
-                    SAXParser parser = factory.newSAXParser();
-                    org.xml.sax.XMLReader xmlReader = parser.getXMLReader();
-                    RowCollector handler = new RowCollector(sst);
-                    xmlReader.setContentHandler(handler);
-                    xmlReader.parse(new InputSource(sheetStream));
-                } catch (Exception e) {
-                    synchronized (lock) { error = e; lock.notifyAll(); }
-                } finally {
-                    eof = true;
-                    synchronized (lock) { lock.notifyAll(); }
-                    closeQuietly(sheetStream, pkg);
-                }
-            });
+            this.pkg = pkg;
+            this.sheetStream = sheetStream;
+            this.parserThread = Thread.ofVirtual()
+                    .name("excel-stream-" + path.getFileName())
+                    .start(() -> {
+                        try {
+                            SAXParserFactory factory = SAXParserFactory.newInstance();
+                            factory.setNamespaceAware(true);
+                            SAXParser parser = factory.newSAXParser();
+                            org.xml.sax.XMLReader xmlReader = parser.getXMLReader();
+                            RowCollector handler = new RowCollector(sst);
+                            xmlReader.setContentHandler(handler);
+                            xmlReader.parse(new InputSource(sheetStream));
+                        } catch (Exception e) {
+                            if (!cancelled) {
+                                synchronized (lock) { error = e; lock.notifyAll(); }
+                            }
+                        } finally {
+                            eof = true;
+                            synchronized (lock) { lock.notifyAll(); }
+                            closeQuietly(sheetStream, pkg);
+                        }
+                    });
         }
 
         /** Handler SAX: monta linha por linha e publica no mailbox com backpressure. */
@@ -175,11 +187,12 @@ public class ExcelInputReader implements InputFileReader {
                 }
                 // backpressure: aguarda o consumidor consumir antes de enfileirar outra
                 synchronized (lock) {
-                    while (mailbox.size() >= 2) {
+                    while (mailbox.size() >= 2 && !cancelled) {
                         try { lock.wait(); } catch (InterruptedException ie) {
                             Thread.currentThread().interrupt(); return;
                         }
                     }
+                    if (cancelled) return;
                     mailbox.add(row);
                     lock.notifyAll();
                 }
@@ -204,6 +217,7 @@ public class ExcelInputReader implements InputFileReader {
         private Map<String, String> pull() {
             synchronized (lock) {
                 while (true) {
+                    if (cancelled) return null;
                     if (!mailbox.isEmpty()) {
                         Map<String, String> r = mailbox.poll();
                         lock.notifyAll(); // libera o parser para continuar
@@ -221,6 +235,24 @@ public class ExcelInputReader implements InputFileReader {
                 }
             }
         }
+
+        @Override
+        public void close() {
+            if (cancelled) return;
+            cancelled = true;
+            synchronized (lock) {
+                mailbox.clear();
+                lock.notifyAll();
+            }
+            parserThread.interrupt();
+            closeQuietly(sheetStream, pkg);
+        }
+    }
+
+    private static final class EmptyRowIterator implements CloseableRowIterator {
+        @Override public boolean hasNext() { return false; }
+        @Override public Map<String, String> next() { throw new NoSuchElementException(); }
+        @Override public void close() { }
     }
 
     private static void closeQuietly(InputStream in, OPCPackage pkg) {
@@ -252,13 +284,25 @@ public class ExcelInputReader implements InputFileReader {
 
     private static String[] normalizeHeaders(List<String> rawCells) {
         String[] result = new String[rawCells.size()];
+        Set<String> seen = new LinkedHashSet<>();
         for (int i = 0; i < rawCells.size(); i++) {
-            String h = rawCells.get(i).trim().toLowerCase()
+            String h = rawCells.get(i) == null ? "" : rawCells.get(i);
+            h = h.replace("\uFEFF", "").trim().toLowerCase(Locale.ROOT)
                     .replaceAll("[\"']", "").replaceAll("\\s+", "_");
-            for (String alias : PHONE_COLUMN_ALIASES) {
-                if (h.equals(alias) || h.contains(alias)) { h = "telefone"; break; }
+            h = Normalizer.normalize(h, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+            if (PHONE_COLUMN_ALIASES.contains(h)) {
+                h = "telefone";
             }
-            result[i] = h.isEmpty() ? "col_" + i : h;
+            if (h.isEmpty()) {
+                h = "col_" + i;
+            }
+            String unique = h;
+            int suffix = 2;
+            while (seen.contains(unique)) {
+                unique = h + "_" + suffix++;
+            }
+            seen.add(unique);
+            result[i] = unique;
         }
         return result;
     }

@@ -21,9 +21,10 @@ public class SubmitBatchUseCase {
         String submit(Path savedFile, String originalFileName);
     }
 
-    /** Port: recuperação do estado do job. */
+    /** Port: recuperação e remoção do estado do job. */
     public interface JobRegistry {
         Optional<BatchJob> find(String id);
+        boolean delete(String id);
     }
 
     private final BatchExecutor executor;
@@ -40,6 +41,11 @@ public class SubmitBatchUseCase {
 
     public Optional<BatchJob> status(String jobId) {
         return registry.find(jobId);
+    }
+
+    /** Remove um job terminal e seu CSV; false se não existir. */
+    public boolean delete(String jobId) {
+        return registry.delete(jobId);
     }
 
     /** Erro de domínio: arquivo acima do limite configurado de linhas. */

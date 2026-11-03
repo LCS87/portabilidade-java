@@ -2,6 +2,7 @@ package com.portabilidade;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * Fase 2 (PLANO_MELHORIAS): API REST hexagonal — Spring Boot 3.3 / Java 21.
@@ -12,6 +13,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * eliminando a DI manual do main do batch.
  */
 @SpringBootApplication
+@EnableScheduling
 public class PortabilityApiApplication {
 
     public static void main(String[] args) {

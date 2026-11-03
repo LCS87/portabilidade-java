@@ -64,6 +64,24 @@ class AdaptersIntegrationTest {
     }
 
     @Test
+    @DisplayName("DuckDB: fallback legado 11d→10d pode ser desligado (evita falso positivo)")
+    void duckDbLegacyFallbackCanBeDisabled() throws Exception {
+        Path db = tmp.resolve("sem-fallback.duckdb");
+        try (Connection conn = DriverManager.getConnection("jdbc:duckdb:" + db)) {
+            try (Statement st = conn.createStatement()) {
+                st.execute("CREATE TABLE portabilidade (telefone BIGINT, rn1 VARCHAR)");
+                st.execute("INSERT INTO portabilidade VALUES (1133334444, '55321')");
+            }
+        }
+
+        try (var repo = new DuckDbPortabilityRepository(db.toString(), false, false)) {
+            Map<Long, String> result = repo.findOperatorsByPhoneNumbers(List.of(11933334444L));
+            assertFalse(result.containsKey(11933334444L),
+                    "com fallback desligado o celular de 11d não pode casar com o fixo de 10d");
+        }
+    }
+
+    @Test
     @DisplayName("DuckDB: entrada null/vazia retorna mapa vazio sem abrir conexão")
     void duckDbEmptyInput() {
         var repo = new DuckDbPortabilityRepository("/caminho/inexistente.db");
@@ -127,6 +145,43 @@ class AdaptersIntegrationTest {
     }
 
     @Test
+    @DisplayName("CsvInputReader: RFC 4180 com aspas, separador e quebra de linha dentro do campo")
+    void csvReaderQuotedFields() throws Exception {
+        Path file = tmp.resolve("aspas.csv");
+        Files.writeString(file, "telefone;nome;obs\n"
+                + "11987654321;\"Silva; João\";\"linha 1\nlinha 2\"\n", StandardCharsets.UTF_8);
+
+        List<Map<String, String>> rows = new CsvInputReader().read(file.toString());
+        assertEquals(1, rows.size());
+        assertEquals("Silva; João", rows.get(0).get("nome"));
+        assertEquals("linha 1\nlinha 2", rows.get(0).get("obs"));
+    }
+
+    @Test
+    @DisplayName("CsvInputReader: alias exato (numero_pedido NÃO vira telefone) e acento normalizado")
+    void csvReaderExactAliases() throws Exception {
+        Path file = tmp.resolve("aliases.csv");
+        Files.writeString(file, "NÚMERO;numero_pedido;NOME\n11987654321;999;João\n",
+                StandardCharsets.UTF_8);
+
+        List<Map<String, String>> rows = new CsvInputReader().read(file.toString());
+        assertEquals("11987654321", rows.get(0).get("telefone"));
+        assertEquals("999", rows.get(0).get("numero_pedido"));
+    }
+
+    @Test
+    @DisplayName("CsvInputReader: fallback ISO-8859-1 e headers duplicados recebem sufixo")
+    void csvReaderLatin1AndDuplicateHeaders() throws Exception {
+        Path file = tmp.resolve("latin1.csv");
+        Files.write(file, "telefone;nome;nome\n11987654321;João;Maria\n"
+                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+
+        List<Map<String, String>> rows = new CsvInputReader().read(file.toString());
+        assertEquals("João", rows.get(0).get("nome"));
+        assertEquals("Maria", rows.get(0).get("nome_2"));
+    }
+
+    @Test
     @DisplayName("CsvInputReader: arquivo inexistente → DataLoadingException")
     void csvReaderMissingFile() {
         var reader = new CsvInputReader();
@@ -185,6 +240,26 @@ class AdaptersIntegrationTest {
         assertTrue(content.contains("telefone"));
         assertTrue(content.replace(';', ',').contains("CLARO"));
         assertNull(writer.write(List.of(), "vazio", outDir.toString()));
+    }
+
+    @Test
+    @DisplayName("CsvOutputWriter: escapa aspas/quebra de linha e neutraliza fórmula de planilha")
+    void csvOutputWriterEscapesAndNeutralizesFormula() throws Exception {
+        Path outDir = tmp.resolve("saida-segura");
+        Path output = outDir.resolve("saida.csv");
+        Files.createDirectories(outDir);
+        try (var writer = new CsvOutputWriter.StreamingCsvWriter(output, false, ',')) {
+            writer.writeHeader(List.of("telefone", "operadora"));
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("telefone", "+55 (11) 99999-9999");
+            row.put("operadora", "=HYPERLINK(\"http://evil\",\"clique\")");
+            writer.writeRow(row);
+        }
+
+        String content = Files.readString(output, StandardCharsets.UTF_8);
+        assertTrue(content.contains("+55 (11) 99999-9999"), "telefone com +55 não deve ser alterado");
+        assertTrue(content.contains("\"'=HYPERLINK(\"\"http://evil\"\",\"\"clique\"\")\""),
+                "fórmula deve ser prefixada com apóstrofo e escapada");
     }
 
     // ---------- Loaders / Resolver ----------

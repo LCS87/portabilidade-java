@@ -1,6 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { BffService, ResumoDashboard } from '../../core/bff.service';
+import { ConsultaStore, ResumoConsulta } from '../../core/consulta-store';
 
 /** Dashboard: métricas agregadas pela última sessão de consultas da UI. */
 @Component({
@@ -38,7 +39,7 @@ import { BffService, ResumoDashboard } from '../../core/bff.service';
       <p class="muted">Faça consultas na aba "Consulta" e clique em Atualizar para ver métricas.</p>
     }
     <button (click)="atualizar()" [disabled]="carregando()">
-      {{ carregando() ? 'Atualizando…' : 'Atualizar com última consulta' }}
+      {{ carregando() ? 'Atualizando…' : 'Atualizar com consultas da sessão' }}
     </button>
   `,
   styles: [
@@ -64,22 +65,17 @@ import { BffService, ResumoDashboard } from '../../core/bff.service';
 })
 export class DashboardComponent implements OnInit {
   private readonly bff = inject(BffService);
+  private readonly store = inject(ConsultaStore);
 
   readonly resumo = signal<ResumoDashboard | null>(null);
   readonly carregando = signal(false);
   readonly erro = signal<string | null>(null);
 
-  /** Última consulta feita pelo usuário (mesma origem de dados do plano BFF). */
-  private ultimaConsulta: { numero: string; operadora: string | null; fonte: string | null }[] = [];
+  /** Consultas da sessão atual; nunca persiste PII no navegador. */
+  private ultimaConsulta: ResumoConsulta[] = [];
 
   ngOnInit(): void {
-    // Recupera histórico persistido pela tela de consulta (localStorage por sessão).
-    try {
-      const raw = localStorage.getItem('ultima-consulta');
-      if (raw) this.ultimaConsulta = JSON.parse(raw);
-    } catch {
-      this.ultimaConsulta = [];
-    }
+    this.ultimaConsulta = this.store.ultimos();
     if (this.ultimaConsulta.length > 0) this.atualizar();
   }
 

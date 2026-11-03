@@ -24,6 +24,8 @@ O projeto evoluiu de um batch CLI para uma plataforma com **6 módulos Maven**, 
 
 **Conclusão:** antes de novas features, é preciso uma fase curta de “destravar a entrega” (build, boot, Docker, contrato do batch). Depois, segurança/correção e, por fim, escala/operação. O núcleo de domínio e a arquitetura hexagonal devem ser preservados — o problema não é a base, é o acabamento de produção.
 
+> **Estado atual (2026-11-03):** a Fase 0 foi concluída (build verde, boot, Docker, contrato tipado do batch e fluxo de lote pela UI). A Fase 1 está concluída nos itens de validação/erros, CSV, LGPD, ciclo de vida, domínio, observabilidade e segurança opt-in; restam apenas itens explicitamente adiados (IdP real, rate limit distribuído e logs JSON). Evidências e checklist na seção 9.
+
 ---
 
 ## 2. O sistema hoje
@@ -255,3 +257,54 @@ BFF WebFlux (portability-bff) ──HTTP──► API REST (portability-api)
 4. Higiene do repositório + CI mínimo (P0-6/P0-7) — evita regressão.
 
 Ao final da Fase 0, o sistema estará **verde, buildável, executável e demonstrável de ponta a ponta**. Só então vale investir em auth, CSV/domínio e escala.
+
+---
+
+## 9. Execução e evidências (2026-11-03)
+
+### Fase 0 — “Verde e deployável” ✅ concluída
+
+| # | Item | Status | Evidência |
+|---|---|---|---|
+| 0.1 | Testes e build verdes | ✅ | `mvn -B -ntp clean verify` → 115 testes, 0 falhas |
+| 0.2 | Boot da API/BFF | ✅ | smoke `@SpringBootTest`; `/actuator/health` UP sem Rabbit |
+| 0.3 | Dockerfiles + compose | ✅ | `docker compose build`; stack API/BFF/UI/RabbitMQ validada |
+| 0.4 | Contrato do batch BFF↔UI | ✅ | records tipados (`jobId`, `status`, `processados`, `total`, `erros`, `progressoPct`) |
+| 0.5 | Conflito de `BatchExecutor` | ✅ | `LocalBatchExecutor` × `QueuedBatchExecutor`; boot com flag on/off |
+| 0.6 | Higiene do repositório | ✅ | `.gitignore` para base/jars; caminho fixo removido; README/plano atualizados |
+| 0.7 | CI mínimo | ✅ | GitHub Actions com Maven, JaCoCo/Checkstyle e build da UI |
+
+**Commit de referência:** `7164ba8` (`fase-0-verde-deployavel`).
+
+### Fase 1 — “Confiabilidade e segurança” 🟡 concluída com itens adiados
+
+| # | Item | Status | Evidência |
+|---|---|---|---|
+| 1.1 | AuthN/AuthZ, headers e rate limit | 🟡 | API key opt-in (`API_KEY`), BFF `permit-all`/`jwt`, headers, rate limit por IP; falta IdP real e limitador distribuído |
+| 1.2 | Validação/erros/correlation ID | ✅ | `List<@NotBlank String>`, 1 MB JSON, 400/413, ProblemDetails na API/BFF, logs de acesso sem PII |
+| 1.3 | CSV RFC 4180 | ✅ | OpenCSV streaming, charset robusto, aliases exatos, headers duplicados, escaping e anti-injection |
+| 1.4 | Ciclo de vida | ✅ | `CloseableRowIterator`, try-with-resources, cancelamento do Excel, TTL de jobs/CSVs, `DELETE /batch/{id}` |
+| 1.5 | Domínio de telefone | ✅ | DDD validado, `0800` preservado como `String`, inválidos tratados, fallback 11→10 configurável e testado |
+| 1.6 | LGPD | ✅ | `PhoneMasker` no core, telefone mascarado na API/BFF, `localStorage` removido, store em memória |
+| 1.7 | Observabilidade base | 🟡 | health DuckDB, métricas de cache/batch, correlation ID, shutdown gracioso; falta encoder JSON |
+
+### Itens adiados (não bloqueiam a Fase 1)
+
+- **IdP real:** `BFF_SECURITY_MODE=jwt` exige um issuer (`SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI`); nenhum provedor foi escolhido.
+- **Rate limit distribuído:** o contador é em memória por instância; Bucket4j/Redis fica para a Fase 2.
+- **Logs JSON:** o padrão atual é texto com `correlationId` no MDC; encoder estruturado fica para a Fase 2/3.
+- **Fallback 11↔10:** agora é opt-out (`LEGACY_MOBILE_FALLBACK=false`); a medição de falso positivo em base real fica para a Fase 2.
+
+### Comandos de verificação
+
+```powershell
+# Backend (115 testes)
+mvn -B -ntp clean verify
+
+# Frontend (6 testes headless + build de produção)
+cd portabilidade-ui
+npm test -- --watch=false --browsers=ChromeHeadless
+npm run build -- --configuration production
+```
+
+**Resultado:** backend `BUILD SUCCESS` (core 43, adapters 16, batch 6, API 32, BFF 18); UI `6 SUCCESS` e bundle inicial de 269,90 kB (77,28 kB transferidos).

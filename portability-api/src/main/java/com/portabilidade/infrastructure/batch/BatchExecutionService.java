@@ -1,5 +1,6 @@
 package com.portabilidade.infrastructure.batch;
 
+import com.portabilidade.infrastructure.file.CloseableRowIterator;
 import com.portabilidade.infrastructure.file.InputFileReader;
 import com.portabilidade.infrastructure.output.CsvOutputWriter;
 import com.portabilidade.service.PortabilityResolutionService;
@@ -15,7 +16,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,51 +67,58 @@ public class BatchExecutionService {
             return;
         }
         CsvOutputWriter.StreamingCsvWriter out = null;
+        long total = 0;
         try {
             Files.createDirectories(outputDir);
             // UTF-8 sem BOM + vírgula: consumo programático/download pela API
             out = new CsvOutputWriter.StreamingCsvWriter(
                     outputDir.resolve("batch_" + job.getId() + ".csv"), false, ',');
-            Iterator<Map<String, String>> it = reader.stream(file.toString());
-            List<String> buffer = new ArrayList<>(chunkSize);
-            boolean headerWritten = false;
-            long total = 0;
-            while (it.hasNext()) {
-                Map<String, String> row = it.next();
-                if (!headerWritten) {
-                    if (row.get(PHONE_COLUMN) == null) {
-                        fail(job, "coluna 'telefone' obrigatoria nao encontrada no arquivo");
+            try (CloseableRowIterator it = reader.stream(file.toString())) {
+                List<String> buffer = new ArrayList<>(chunkSize);
+                boolean headerWritten = false;
+                while (it.hasNext()) {
+                    Map<String, String> row = it.next();
+                    if (!headerWritten) {
+                        if (row.get(PHONE_COLUMN) == null) {
+                            fail(job, "coluna 'telefone' obrigatoria nao encontrada no arquivo");
+                            out.abort();
+                            quietDelete(file);
+                            return;
+                        }
+                        out.writeHeader(List.of(PHONE_COLUMN, OPERATOR_COLUMN, SOURCE_COLUMN));
+                        headerWritten = true;
+                    }
+                    if (++total > maxRows) {
+                        fail(job, "limite de " + maxRows + " linhas excedido");
                         out.abort();
                         quietDelete(file);
                         return;
                     }
-                    out.writeHeader(List.of(PHONE_COLUMN, OPERATOR_COLUMN, SOURCE_COLUMN));
-                    headerWritten = true;
+                    buffer.add(row.get(PHONE_COLUMN));
+                    if (buffer.size() >= chunkSize) {
+                        processChunk(buffer, out, job);
+                        buffer.clear();
+                    }
                 }
-                if (++total > maxRows) {
-                    fail(job, "limite de " + maxRows + " linhas excedido");
-                    out.abort();
-                    quietDelete(file);
-                    return;
-                }
-                buffer.add(row.get(PHONE_COLUMN));
-                if (buffer.size() >= chunkSize) {
+                if (!buffer.isEmpty()) {
                     processChunk(buffer, out, job);
-                    buffer.clear();
                 }
-            }
-            if (!buffer.isEmpty()) {
-                processChunk(buffer, out, job);
             }
             job.setTotalRows(total);
             job.setResultPath(out.finish());
             job.setStatus(BatchJob.Status.COMPLETED);
+            if (meterRegistry != null) {
+                meterRegistry.counter("portability_batch_jobs_total", "status", "completed").increment();
+            }
             log.info("Job {} concluido: {} linhas", job.getId(), total);
         } catch (Exception e) {
             if (out != null) {
                 out.abort();
             }
             fail(job, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            if (meterRegistry != null) {
+                meterRegistry.counter("portability_batch_jobs_total", "status", "failed").increment();
+            }
             log.error("Job {} falhou", job.getId(), e);
         } finally {
             quietDelete(file);

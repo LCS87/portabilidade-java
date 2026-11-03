@@ -55,6 +55,10 @@ public class BatchService {
         return api.batchResultCsv(jobId);
     }
 
+    public Mono<Void> delete(String jobId) {
+        return api.deleteBatch(jobId);
+    }
+
     static BatchSubmission toSubmission(Map<String, Object> raw) {
         String jobId = stringValue(raw.get("id"));
         if (jobId == null) {

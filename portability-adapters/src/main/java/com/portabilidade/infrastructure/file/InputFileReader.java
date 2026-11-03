@@ -1,6 +1,5 @@
 package com.portabilidade.infrastructure.file;
 
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
@@ -28,7 +27,7 @@ public interface InputFileReader {
      * Implementações devem liberar os recursos do arquivo quando o iterator
      * chega ao fim. Linhas em branco são ignoradas.
      */
-    Iterator<Map<String, String>> stream(String filePath);
+    CloseableRowIterator stream(String filePath);
 
     /**
      * Indica se esta implementação suporta o arquivo dado (por extensão).

@@ -2,6 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { CommonModule } from '@angular/common';
 import { BffService, ItemConsulta } from '../../core/bff.service';
+import { ConsultaStore } from '../../core/consulta-store';
 
 /** Tela de consulta sincrona via BFF (/bff/v1/consulta). */
 @Component({
@@ -11,6 +12,7 @@ import { BffService, ItemConsulta } from '../../core/bff.service';
   template: `
     <h2>Consulta de portabilidade</h2>
     <p class="hint">Informe até 500 números (um por linha ou separados por vírgula).</p>
+    <p class="hint">Por LGPD, os números são exibidos mascarados.</p>
     <textarea [(ngModel)]="entrada" rows="6" placeholder="+5511999999999&#10;+5521988887777"></textarea>
     <div class="actions">
       <button (click)="consultar()" [disabled]="carregando()">
@@ -27,13 +29,12 @@ import { BffService, ItemConsulta } from '../../core/bff.service';
       </p>
       <table>
         <thead>
-          <tr><th>Número</th><th>Canonical</th><th>Operadora</th><th>Fonte</th><th>Status</th></tr>
+          <tr><th>Número</th><th>Operadora</th><th>Fonte</th><th>Status</th></tr>
         </thead>
         <tbody>
-          @for (item of itens(); track item.numero) {
+          @for (item of itens(); track $index) {
             <tr>
               <td>{{ item.numero }}</td>
-              <td>{{ item.canonical }}</td>
               <td>{{ item.operadora ?? '—' }}</td>
               <td>{{ item.fonte ?? '—' }}</td>
               <td>
@@ -70,6 +71,7 @@ import { BffService, ItemConsulta } from '../../core/bff.service';
 })
 export class ConsultaComponent {
   private readonly bff = inject(BffService);
+  private readonly store = inject(ConsultaStore);
 
   entrada = '';
   readonly carregando = signal(false);
@@ -92,17 +94,8 @@ export class ConsultaComponent {
       next: (r) => {
         this.result.set({ total: r.total, encontradas: r.encontradas });
         this.itens.set(r.itens);
-        // Persiste para o dashboard (sessão local).
-        try {
-          localStorage.setItem(
-            'ultima-consulta',
-            JSON.stringify(
-              r.itens.map((i) => ({ numero: i.numero, operadora: i.operadora, fonte: i.fonte })),
-            ),
-          );
-        } catch {
-          /* storage indisponível — segue sem persistir */
-        }
+        // Estado apenas em memória: nada de PII no localStorage.
+        this.store.registrar(r.itens);
         this.carregando.set(false);
       },
       error: (e) => {
@@ -117,5 +110,6 @@ export class ConsultaComponent {
     this.result.set(null);
     this.itens.set([]);
     this.erro.set(null);
+    this.store.limpar();
   }
 }

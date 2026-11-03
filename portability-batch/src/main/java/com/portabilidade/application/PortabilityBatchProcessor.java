@@ -1,6 +1,7 @@
 package com.portabilidade.application;
 
 import com.portabilidade.application.config.AppPaths;
+import com.portabilidade.infrastructure.file.CloseableRowIterator;
 import com.portabilidade.infrastructure.file.FileScanner;
 import com.portabilidade.infrastructure.file.InputFileReader;
 import com.portabilidade.infrastructure.output.CsvOutputWriter;
@@ -93,49 +94,50 @@ public class PortabilityBatchProcessor {
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Nenhum leitor disponível para o arquivo: " + filePath));
 
-        Iterator<Map<String, String>> source = reader.stream(filePath);
-        if (!source.hasNext()) {
-            log.warn("Arquivo vazio ou sem dados: {}", fileName);
-            return;
-        }
+        try (CloseableRowIterator source = reader.stream(filePath)) {
+            if (!source.hasNext()) {
+                log.warn("Arquivo vazio ou sem dados: {}", fileName);
+                return;
+            }
 
-        // Fase 1: peek na primeira linha para validar a coluna "telefone" antes
-        // de criar qualquer arquivo de saída (arquivos sem a coluna são ignorados).
-        Map<String, String> firstRow = source.next();
-        if (firstRow.get("telefone") == null) {
-            log.warn("Coluna 'telefone' não encontrada em '{}'; arquivo ignorado", fileName);
-            return;
-        }
+            // Fase 1: peek na primeira linha para validar a coluna "telefone" antes
+            // de criar qualquer arquivo de saída (arquivos sem a coluna são ignorados).
+            Map<String, String> firstRow = source.next();
+            if (firstRow.get("telefone") == null) {
+                log.warn("Coluna 'telefone' não encontrada em '{}'; arquivo ignorado", fileName);
+                return;
+            }
 
-        try {
-            CsvOutputWriter.StreamingCsvWriter out =
-                    outputWriter.open(Path.of(filePath).getFileName().toString(), paths.getOutputDir());
-            boolean ok = false;
             try {
-                List<Map<String, String>> chunk = new ArrayList<>(STREAM_CHUNK_SIZE);
-                chunk.add(firstRow);
-                while (source.hasNext()) {
-                    chunk.add(source.next());
-                    if (chunk.size() >= STREAM_CHUNK_SIZE) {
+                CsvOutputWriter.StreamingCsvWriter out =
+                        outputWriter.open(Path.of(filePath).getFileName().toString(), paths.getOutputDir());
+                boolean ok = false;
+                try {
+                    List<Map<String, String>> chunk = new ArrayList<>(STREAM_CHUNK_SIZE);
+                    chunk.add(firstRow);
+                    while (source.hasNext()) {
+                        chunk.add(source.next());
+                        if (chunk.size() >= STREAM_CHUNK_SIZE) {
+                            writeChunk(out, chunk);
+                            chunk.clear();
+                        }
+                    }
+                    if (!chunk.isEmpty()) {
                         writeChunk(out, chunk);
                         chunk.clear();
                     }
+                    ok = out.rowsWritten() > 0;
+                } finally {
+                    if (ok) out.finish(); else out.abort();
                 }
-                if (!chunk.isEmpty()) {
-                    writeChunk(out, chunk);
-                    chunk.clear();
+                if (ok) {
+                    log.info("Arquivo gerado: {} ({} linhas)", out.path(), out.rowsWritten());
+                } else {
+                    log.warn("Nenhuma linha válida em '{}'; saída descartada", fileName);
                 }
-                ok = out.rowsWritten() > 0;
-            } finally {
-                if (ok) out.finish(); else out.abort();
+            } catch (IOException e) {
+                throw new UncheckedIOException("Erro ao processar arquivo: " + filePath, e);
             }
-            if (ok) {
-                log.info("Arquivo gerado: {} ({} linhas)", out.path(), out.rowsWritten());
-            } else {
-                log.warn("Nenhuma linha válida em '{}'; saída descartada", fileName);
-            }
-        } catch (IOException e) {
-            throw new UncheckedIOException("Erro ao processar arquivo: " + filePath, e);
         }
     }
 

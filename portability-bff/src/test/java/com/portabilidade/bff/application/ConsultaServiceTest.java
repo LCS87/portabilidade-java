@@ -68,9 +68,10 @@ class ConsultaServiceTest {
     }
 
     @Test
-    void masksOperatorForUi() {
-        assertEquals("VIV…", ConsultaService.mask("VIVO S.A."));
-        assertEquals("TIM", ConsultaService.mask("TIM"));
-        assertEquals(null, ConsultaService.mask("  "));
+    void masksPhoneForUi() {
+        assertEquals("(11) *****-9999", ConsultaService.maskPhone("+55 (11) 99999-9999"));
+        assertEquals("(11) ****-4321", ConsultaService.maskPhone("1134564321"));
+        assertEquals("(11) *****-9999", ConsultaService.maskPhone("(11) *****-9999"));
+        assertEquals(null, ConsultaService.maskPhone("  "));
     }
 }

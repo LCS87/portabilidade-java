@@ -33,7 +33,7 @@ public class ConsultPortabilityUseCase {
     /**
      * @param rawNumbers números brutos (1..MAX_SYNC_NUMBERS)
      * @return resultado posicional do core (raw/operators/sources na mesma ordem)
-     * @throws IllegalArgumentException se vazio ou acima do limite
+     * @throws IllegalArgumentException se vazio, com item nulo/vazio ou acima do limite
      */
     @Timed(value = "portability_consult_seconds", histogram = true,
            extraTags = {"layer", "usecase"})   // Fase 4: latência p50/p95/p99 no Prometheus
@@ -44,6 +44,9 @@ public class ConsultPortabilityUseCase {
         if (rawNumbers.size() > MAX_SYNC_NUMBERS) {
             throw new IllegalArgumentException(
                     "maximo de " + MAX_SYNC_NUMBERS + " numeros por consulta sincrona; use o endpoint de batch");
+        }
+        if (rawNumbers.stream().anyMatch(n -> n == null || n.isBlank())) {
+            throw new IllegalArgumentException("numeros nao podem ser nulos ou vazios");
         }
         return resolutionService.processNumbers(rawNumbers);
     }

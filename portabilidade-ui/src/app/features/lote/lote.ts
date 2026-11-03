@@ -24,6 +24,9 @@ import { BffService, BatchStatus } from '../../core/bff.service';
         }
         @if (concluido()) {
           <a class="download" [href]="urlResultado()">⬇ Baixar resultado (CSV)</a>
+          <button class="secondary" (click)="remover()" [disabled]="removendo()">
+            {{ removendo() ? 'Removendo…' : 'Remover job' }}
+          </button>
         }
       </div>
     }
@@ -36,6 +39,11 @@ import { BffService, BatchStatus } from '../../core/bff.service';
         display: inline-block; margin-top: 0.5rem; padding: 0.5rem 1rem;
         background: #16a34a; color: #fff; border-radius: 6px; text-decoration: none;
       }
+      button.secondary {
+        margin-left: 0.5rem; padding: 0.5rem 1rem; border: none; border-radius: 6px;
+        background: #64748b; color: #fff; cursor: pointer;
+      }
+      button:disabled { opacity: 0.5; cursor: not-allowed; }
       .error { color: #b91c1c; }
     `,
   ],
@@ -47,6 +55,7 @@ export class LoteComponent implements OnDestroy {
   readonly status = signal<BatchStatus | null>(null);
   readonly enviando = signal(false);
   readonly concluido = signal(false);
+  readonly removendo = signal(false);
   readonly erro = signal<string | null>(null);
 
   get processados(): number { return this.status()?.processados ?? 0; }
@@ -111,6 +120,25 @@ export class LoteComponent implements OnDestroy {
 
   urlResultado(): string {
     return this.bff.urlResultadoLote(this.jobId()!);
+  }
+
+  remover(): void {
+    const id = this.jobId();
+    if (!id) return;
+    this.removendo.set(true);
+    this.bff.removerLote(id).subscribe({
+      next: () => {
+        this.removendo.set(false);
+        this.pararPolling();
+        this.jobId.set(null);
+        this.status.set(null);
+        this.concluido.set(false);
+      },
+      error: (e) => {
+        this.removendo.set(false);
+        this.erro.set(e?.error?.detail ?? e?.message ?? 'Falha ao remover o job.');
+      },
+    });
   }
 
   private pararPolling(): void {

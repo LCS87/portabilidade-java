@@ -53,6 +53,14 @@ services:
       RABBITMQ_PASS: ${RABBITMQ_PASS:-guest}
       # false = executor local (virtual threads); true = fila RabbitMQ
       FEATURE_BATCH_QUEUE: ${FEATURE_BATCH_QUEUE:-false}
+      # Em produção a base é obrigatória: readiness DOWN se ela sumir.
+      HEALTH_DUCKDB_REQUIRED: "true"
+      BATCH_TTL_MINUTES: ${BATCH_TTL_MINUTES:-1440}
+      BATCH_CLEANUP_INTERVAL_MS: ${BATCH_CLEANUP_INTERVAL_MS:-600000}
+      # Fallback legado 11→10 dígitos; false = mais preciso em bases novas.
+      LEGACY_MOBILE_FALLBACK: ${LEGACY_MOBILE_FALLBACK:-true}
+      # Opcional: mesma chave em API_KEY (API) e BFF_API_KEY (BFF).
+      API_KEY: ${API_KEY:-}
     volumes:
       - ./base_portabilidade:/app/base_portabilidade
       - ./saida:/app/saida
@@ -77,6 +85,11 @@ services:
     environment:
       BFF_API_BASE_URL: http://portability-api:8080
       BFF_CORS_ALLOWED_ORIGINS: http://localhost:4200
+      BFF_API_KEY: ${API_KEY:-}
+      BFF_SECURITY_MODE: ${BFF_SECURITY_MODE:-permit-all}
+      BFF_RATE_LIMIT_PER_MINUTE: ${BFF_RATE_LIMIT_PER_MINUTE:-120}
+      # Necessário apenas com BFF_SECURITY_MODE=jwt.
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI: ${BFF_JWT_ISSUER_URI:-}
     depends_on:
       - portability-api
     restart: unless-stopped

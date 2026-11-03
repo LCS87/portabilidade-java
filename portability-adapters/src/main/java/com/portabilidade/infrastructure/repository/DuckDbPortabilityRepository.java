@@ -40,16 +40,27 @@ public class DuckDbPortabilityRepository implements PortabilityRepository, AutoC
 
     private final String dbPath;
     private final boolean writable; // true apenas em fixtures/provisionamento
+    private final boolean legacyMobileFallback;
     private Connection conn;
 
     public DuckDbPortabilityRepository(String dbPath) {
-        this(dbPath, false);
+        this(dbPath, false, true);
     }
 
     /** @param writable abre a base para escrita (cria índice idempotente). Producao usa false (read-only). */
     public DuckDbPortabilityRepository(String dbPath, boolean writable) {
+        this(dbPath, writable, true);
+    }
+
+    /**
+     * @param legacyMobileFallback tenta a forma antiga de 10 dígitos quando um
+     *        celular de 11 dígitos não é encontrado. Pode gerar falso positivo
+     *        (colidir com um fixo real); desligue em bases novas.
+     */
+    public DuckDbPortabilityRepository(String dbPath, boolean writable, boolean legacyMobileFallback) {
         this.dbPath = dbPath;
         this.writable = writable;
+        this.legacyMobileFallback = legacyMobileFallback;
     }
 
     /** Conexão única por instância, criada lazy e reaproveitada entre chamadas. */
@@ -99,24 +110,25 @@ public class DuckDbPortabilityRepository implements PortabilityRepository, AutoC
                 result.putAll(queryBatch(c, batch));
             }
 
-            // Fallback: celulares de 11 dígitos (DDD + 9 + 8 dígitos) que não foram
-            // achados diretamente. A base pode armazenar o número na forma antiga de
-            // 10 dígitos (sem o nono dígito); tentamos a forma "sem o 9" e mapeamos
-            // o resultado de volta para a chave original de 11 dígitos.
-            Map<Long, Long> fixedToOriginal = new HashMap<>();
-            for (Long n : numbers) {
-                if (result.containsKey(n)) continue;
-                String s = n.toString();
-                if (s.length() != 11 || s.charAt(2) != '9') continue; // só celulares válidos
-                long fixed10 = Long.parseLong(s.substring(0, 2) + s.substring(3));
-                fixedToOriginal.putIfAbsent(fixed10, n);
-            }
-            if (!fixedToOriginal.isEmpty()) {
-                Map<Long, String> fixedResult = queryBatch(c, List.copyOf(fixedToOriginal.keySet()));
-                for (Map.Entry<Long, String> e : fixedResult.entrySet()) {
-                    Long original = fixedToOriginal.get(e.getKey());
-                    if (original != null) {
-                        result.putIfAbsent(original, e.getValue());
+            // Fallback opcional: celulares de 11 dígitos que não foram achados
+            // diretamente podem estar na base na forma antiga de 10 dígitos.
+            // Isso é ambíguo com fixos reais; por isso é configurável.
+            if (legacyMobileFallback) {
+                Map<Long, Long> fixedToOriginal = new HashMap<>();
+                for (Long n : numbers) {
+                    if (result.containsKey(n)) continue;
+                    String s = n.toString();
+                    if (s.length() != 11 || s.charAt(2) != '9') continue;
+                    long fixed10 = Long.parseLong(s.substring(0, 2) + s.substring(3));
+                    fixedToOriginal.putIfAbsent(fixed10, n);
+                }
+                if (!fixedToOriginal.isEmpty()) {
+                    Map<Long, String> fixedResult = queryBatch(c, List.copyOf(fixedToOriginal.keySet()));
+                    for (Map.Entry<Long, String> e : fixedResult.entrySet()) {
+                        Long original = fixedToOriginal.get(e.getKey());
+                        if (original != null) {
+                            result.putIfAbsent(original, e.getValue());
+                        }
                     }
                 }
             }

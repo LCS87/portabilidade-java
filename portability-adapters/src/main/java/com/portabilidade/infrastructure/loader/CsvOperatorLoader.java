@@ -1,6 +1,5 @@
 package com.portabilidade.infrastructure.loader;
 
-import com.portabilidade.domain.exception.DataLoadingException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

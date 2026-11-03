@@ -1,15 +1,23 @@
 # Fase 2 (PLANO_MELHORIAS): configuração da API REST hexagonal.
 server:
   port: 8080
+  # Fase 1: encerra requisições em andamento antes de parar o processo.
+  shutdown: graceful
   compression:
     enabled: true
     mime-types: application/json,text/csv
   error:
-    include-message: always
+    # Nunca expor stacktrace/mensagem interna: o ProblemDetails do
+    # ApiExceptionHandler é a única superfície de erro pública.
+    include-message: never
+    include-stacktrace: never
+    include-exception: false
 
 spring:
   application:
     name: portability-api
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
   servlet:
     multipart:
       max-file-size: 100MB
@@ -38,10 +46,19 @@ springdoc:
     path: /v3/api-docs
 
 app:
+  security:
+    # API key opcional para chamadas BFF -> API. Vazio = desativado (dev/test).
+    api-key: ${API_KEY:}
+  health:
+    duckdb:
+      # true em produção: readiness DOWN se a base sumir.
+      required: ${HEALTH_DUCKDB_REQUIRED:false}
   data:
     # base-dir: pasta onde ficam Operadoras*.csv, prefixos_operadora.json e portabilidade.duckdb
     base-dir: ${user.dir}
     # duckdb-path / operadores-csv / prefixos-json: override explícito (opcional)
+    # Fallback legado 11→10 dígitos para celulares antigos; false = mais preciso.
+    legacy-mobile-fallback: ${LEGACY_MOBILE_FALLBACK:true}
   cache:
     enabled: true
     ttl-minutes: 360
@@ -51,6 +68,9 @@ app:
     output-dir: target/api-output
     chunk-size: 50000
     max-rows: 1000000
+    # Jobs terminais e seus CSVs são removidos após este TTL (minutos).
+    ttl-minutes: ${BATCH_TTL_MINUTES:1440}
+    cleanup-interval-ms: ${BATCH_CLEANUP_INTERVAL_MS:600000}
     queue:
       # Feature flag da Fase 4: true -> jobs vao para a fila RabbitMQ
       # (QueuedBatchExecutor + BatchJobListener); false -> executor local
@@ -63,6 +83,9 @@ logging:
   level:
     root: INFO
     com.portabilidade: INFO
+  pattern:
+    # correlationId é preenchido pelo CorrelationIdFilter (MDC).
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{correlationId:-}] %logger{36} - %msg%n"
 
 # ── Fase 4: escalabilidade & observabilidade ────────────────────────────────
 management:

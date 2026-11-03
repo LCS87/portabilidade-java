@@ -21,15 +21,21 @@ public class BffConfig {
     @Value("${bff.api.timeout-seconds:60}")
     private long timeoutSeconds;
 
+    @Value("${bff.api.key:}")
+    private String apiKey;
+
     @Bean
     public WebClient apiWebClient() {
         HttpClient http = HttpClient.create()
                 .responseTimeout(Duration.ofSeconds(timeoutSeconds));
-        return WebClient.builder()
+        WebClient.Builder builder = WebClient.builder()
                 .baseUrl(apiBaseUrl)
                 .clientConnector(new ReactorClientHttpConnector(http))
-                .codecs(c -> c.defaultCodecs().maxInMemorySize(64 * 1024 * 1024)) // CSVs de resultado
-                .build();
+                .codecs(c -> c.defaultCodecs().maxInMemorySize(64 * 1024 * 1024)); // CSVs de resultado
+        if (apiKey != null && !apiKey.isBlank()) {
+            builder.defaultHeader("X-API-Key", apiKey);
+        }
+        return builder.build();
     }
 
     @Bean

@@ -86,6 +86,21 @@ class PhoneNormalizerTest {
         assertEquals("11987654321", result);
     }
 
+    @Test
+    @DisplayName("0800 preserva o zero à esquerda e não vira Long da base")
+    void serviceNumberKeepsLeadingZero() {
+        assertEquals("08001234567", normalizer.getCleanDigits("0800 123 4567"));
+        assertTrue(normalizer.isServiceNumber("08001234567"));
+        assertNull(normalizer.normalize("0800 123 4567"));
+    }
+
+    @Test
+    @DisplayName("DDD fora de 11..99 é inválido")
+    void invalidDddReturnsNull() {
+        assertNull(normalizer.getCleanDigits("01987654321"));
+        assertNull(normalizer.normalize("01987654321"));
+    }
+
     @ParameterizedTest
     @DisplayName("Vários formatos válidos")
     @CsvSource({

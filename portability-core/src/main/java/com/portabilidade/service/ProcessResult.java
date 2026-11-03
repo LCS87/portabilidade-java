@@ -27,14 +27,23 @@ public record ProcessResult(
     public static final String NOT_IDENTIFIED = "nao_identificado";
 
     public ProcessResult {
-        rawNumbers = rawNumbers == null ? List.of() : List.copyOf(rawNumbers);
-        operators  = operators  == null ? List.of() : List.copyOf(operators);
-        sources    = sources    == null ? List.of() : List.copyOf(sources);
+        rawNumbers = sanitize(rawNumbers, "");
+        operators  = sanitize(operators, NOT_IDENTIFIED);
+        sources    = sanitize(sources, NOT_IDENTIFIED);
         if (operators.size() != rawNumbers.size() || sources.size() != rawNumbers.size()) {
             throw new IllegalArgumentException(
                     "ProcessResult exige listas do mesmo tamanho: raw=%d, operators=%d, sources=%d"
                             .formatted(rawNumbers.size(), operators.size(), sources.size()));
         }
+    }
+
+    private static List<String> sanitize(List<String> values, String fallback) {
+        if (values == null) {
+            return List.of();
+        }
+        return values.stream()
+                .map(v -> v == null ? fallback : v)
+                .toList();
     }
 
     /** Operadora na posição i (com bounds check feito pelo get). */

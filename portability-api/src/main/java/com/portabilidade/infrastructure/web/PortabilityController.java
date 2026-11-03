@@ -1,6 +1,7 @@
 package com.portabilidade.infrastructure.web;
 
 import com.portabilidade.application.usecase.ConsultPortabilityUseCase;
+import com.portabilidade.service.PhoneMasker;
 import com.portabilidade.service.ProcessResult;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -45,8 +46,8 @@ public class PortabilityController {
         for (int i = 0; i < result.size(); i++) {
             String raw = result.rawNumbers().get(i);
             itens.add(new ConsultResponse.Item(
-                    raw,
-                    consultUseCase.canonical(raw),
+                    PhoneMasker.mask(raw),
+                    PhoneMasker.mask(consultUseCase.canonical(raw)),
                     result.operatorAt(i),
                     result.sourceAt(i)));
         }

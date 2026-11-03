@@ -62,7 +62,8 @@ class BffControllersTest {
                 .expectBody()
                 .jsonPath("$.total").isEqualTo(1)   // dedup no BFF
                 .jsonPath("$.encontradas").isEqualTo(1)
-                .jsonPath("$.itens[0].mascarado").isEqualTo("VIV…");
+                .jsonPath("$.itens[0].numero").isEqualTo("(11) *****-0000")
+                .jsonPath("$.itens[0].mascarado").isEqualTo("(11) *****-0000");
     }
 
     @Test

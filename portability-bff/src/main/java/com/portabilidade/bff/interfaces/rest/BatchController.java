@@ -3,19 +3,23 @@ package com.portabilidade.bff.interfaces.rest;
 import com.portabilidade.bff.application.BatchService;
 import com.portabilidade.bff.application.BatchStatus;
 import com.portabilidade.bff.application.BatchSubmission;
-import org.springframework.http.HttpHeaders;
 import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.multipart.FilePart;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+
+import java.io.ByteArrayOutputStream;
 
 /** Endpoints da tela de upload/batch: submit, progresso (SSE + polling) e download. */
 @RestController
@@ -48,6 +52,12 @@ public class BatchController {
         return batchService.status(id);
     }
 
+    @DeleteMapping("/{id}")
+    @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    public Mono<Void> delete(@PathVariable String id) {
+        return batchService.delete(id);
+    }
+
     @GetMapping("/{id}/resultado")
     public Mono<ResponseEntity<byte[]>> resultado(@PathVariable String id) {
         return batchService.download(id).map(bytes -> ResponseEntity.ok()
@@ -57,28 +67,25 @@ public class BatchController {
                 .body(bytes));
     }
 
+    /**
+     * Bufferiza uma única vez (ByteArrayOutputStream) em vez de concatenar
+     * arrays a cada chunk — evita custo O(n²) em uploads grandes.
+     */
     private static Mono<byte[]> readAll(FilePart file) {
         return file.content()
-                .map(buffer -> {
-                    byte[] dst = new byte[buffer.readableByteCount()];
-                    buffer.toByteBuffer().get(dst);
-                    DataBufferUtils.release(buffer);
-                    return dst;
-                })
-                .reduce(new byte[0], BatchController::concat)
-                .handle((b, sink) -> {
-                    if (b.length > MAX_UPLOAD_BYTES) {
-                        sink.error(new IllegalArgumentException("arquivo excede 50 MB"));
-                    } else {
-                        sink.next(b);
+                .collect(ByteArrayOutputStream::new, (out, buffer) -> {
+                    try {
+                        int length = buffer.readableByteCount();
+                        if (out.size() + length > MAX_UPLOAD_BYTES) {
+                            throw new IllegalArgumentException("arquivo excede 50 MB");
+                        }
+                        byte[] dst = new byte[length];
+                        buffer.toByteBuffer().get(dst);
+                        out.write(dst, 0, dst.length);
+                    } finally {
+                        DataBufferUtils.release(buffer);
                     }
-                });
-    }
-
-    private static byte[] concat(byte[] a, byte[] buf) {
-        byte[] out = new byte[a.length + buf.length];
-        System.arraycopy(a, 0, out, 0, a.length);
-        System.arraycopy(buf, 0, out, a.length, buf.length);
-        return out;
+                })
+                .map(ByteArrayOutputStream::toByteArray);
     }
 }

@@ -1,5 +1,8 @@
 package com.portabilidade.infrastructure.web;
 
+import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -11,34 +14,32 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
-import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import java.util.stream.Collectors;
 
 /**
- * Erros padronizados em RFC 7807 (ProblemDetails) — Fase 2 do PLANO_MELHORIAS.
+ * Erros padronizados em RFC 7807 (ProblemDetails).
+ *
+ * <p>Mensagens de exceções inesperadas nunca vão para o cliente: o detalhe
+ * técnico fica no log (com correlation id) e a resposta é genérica.</p>
  */
 @RestControllerAdvice
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
-    /**
-     * ResponseStatusException é ErrorResponseException. Em Spring 6.1, um
-     * @ExceptionHandler proprio para ela causaria ambiguidade de mapeamento com
-     * o handler global herdado (erro na inicializacao do advice) — e remover o
-     * advice inteiro faria o standalone MockMvc cair no DefaultHandlerExceptionResolver,
-     * que nao resolve ResponseStatusException (vira 400). Entao mantemos a
-     * classe registrada apenas por handlers proprios validos abaixo; o tratamento
-     * RFC 7807 de ResponseStatusException vem dos hooks protegidos sobrescritos.
-     */
+    private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
-    /** 4xx/5xx programaticos dos controllers → ProblemDetail com status original. */
     @Override
     protected ResponseEntity<Object> handleErrorResponseException(
             org.springframework.web.ErrorResponseException ex, HttpHeaders headers,
             HttpStatusCode status, WebRequest request) {
         ProblemDetail pd = ex.getBody();
         pd.setType(java.net.URI.create("https://portabilidade.errors/" + status.value()));
+        if (status.is5xxServerError()) {
+            log.error("Erro HTTP {} na requisicao {}", status.value(), correlationId(request), ex);
+            pd.setDetail("erro interno ao processar a requisicao");
+        }
+        addCorrelationId(pd, request);
         return new ResponseEntity<>(pd, headers, status);
     }
 
@@ -47,13 +48,13 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                                                                   HttpHeaders headers,
                                                                   HttpStatusCode status,
                                                                   WebRequest request) {
-        // Spring 6.1: assinatura usa WebRequest — montamos o ProblemDetail RFC 7807 manualmente
         String detail = ex.getBindingResult().getFieldErrors().stream()
                 .map(this::formatFieldError)
                 .collect(Collectors.joining("; "));
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
         pd.setTitle("Requisicao invalida");
         pd.setType(java.net.URI.create("https://portabilidade.errors/validation"));
+        addCorrelationId(pd, request);
         return new ResponseEntity<>(pd, headers, status);
     }
 
@@ -61,12 +62,6 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return fe.getField() + ": " + fe.getDefaultMessage();
     }
 
-    /**
-     * MaxUploadSizeExceededException ja consta na mapping global de
-     * ResponseEntityExceptionHandler (handleException generico). Anotar um
-     * handler local com @ExceptionHandler para a mesma excecao causa erro de
-     * ambiguidade no Spring 6.1 — por isso sobrescrevemos o hook protegido.
-     */
     @Override
     protected ResponseEntity<Object> handleMaxUploadSizeExceededException(
             MaxUploadSizeExceededException ex, HttpHeaders headers,
@@ -75,23 +70,62 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                 "arquivo enviado excede o limite configurado");
         pd.setTitle("Payload muito grande");
         pd.setType(java.net.URI.create("https://portabilidade.errors/payload-too-large"));
+        addCorrelationId(pd, request);
         return new ResponseEntity<>(pd, headers, status);
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
-    public ProblemDetail handleIllegalArgument(IllegalArgumentException ex) {
+    public ProblemDetail handleIllegalArgument(IllegalArgumentException ex, HttpServletRequest request) {
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
         pd.setTitle("Requisicao invalida");
         pd.setType(java.net.URI.create("https://portabilidade.errors/bad-request"));
+        addCorrelationId(pd, request);
         return pd;
     }
 
     @ExceptionHandler(IllegalStateException.class)
-    public ProblemDetail handleIllegalState(IllegalStateException ex) {
+    public ProblemDetail handleIllegalState(IllegalStateException ex, HttpServletRequest request) {
+        log.error("Recurso indisponivel na requisicao {}", correlationId(request), ex);
         ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
-                "recurso de consulta indisponivel: " + ex.getMessage());
+                "recurso de consulta temporariamente indisponivel");
         pd.setTitle("Servico indisponivel");
         pd.setType(java.net.URI.create("https://portabilidade.errors/unavailable"));
+        addCorrelationId(pd, request);
         return pd;
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ProblemDetail handleUnexpected(Exception ex, HttpServletRequest request) {
+        log.error("Erro inesperado na requisicao {}", correlationId(request), ex);
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR,
+                "erro interno ao processar a requisicao");
+        pd.setTitle("Erro interno");
+        pd.setType(java.net.URI.create("https://portabilidade.errors/internal"));
+        addCorrelationId(pd, request);
+        return pd;
+    }
+
+    private static void addCorrelationId(ProblemDetail pd, WebRequest request) {
+        Object id = request.getAttribute(CorrelationIdFilter.ATTRIBUTE, WebRequest.SCOPE_REQUEST);
+        if (id != null) {
+            pd.setProperty("correlationId", id.toString());
+        }
+    }
+
+    private static void addCorrelationId(ProblemDetail pd, HttpServletRequest request) {
+        Object id = request.getAttribute(CorrelationIdFilter.ATTRIBUTE);
+        if (id != null) {
+            pd.setProperty("correlationId", id.toString());
+        }
+    }
+
+    private static String correlationId(WebRequest request) {
+        Object id = request.getAttribute(CorrelationIdFilter.ATTRIBUTE, WebRequest.SCOPE_REQUEST);
+        return id == null ? "-" : id.toString();
+    }
+
+    private static String correlationId(HttpServletRequest request) {
+        Object id = request.getAttribute(CorrelationIdFilter.ATTRIBUTE);
+        return id == null ? "-" : id.toString();
     }
 }

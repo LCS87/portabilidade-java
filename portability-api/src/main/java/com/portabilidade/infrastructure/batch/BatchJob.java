@@ -20,23 +20,33 @@ public final class BatchJob {
     private volatile long totalRows = -1;          // -1 = ainda desconhecido
     private volatile String resultPath;            // arquivo CSV FINAL_* gerado
     private volatile String errorMessage;
+    private volatile Instant updatedAt;
 
     public BatchJob(String id, String originalFileName) {
         this.id = id;
         this.originalFileName = originalFileName;
         this.createdAt = Instant.now();
+        this.updatedAt = createdAt;
     }
 
     public String getId()       { return id; }
     public String getOriginalFileName() { return originalFileName; }
     public Instant getCreatedAt() { return createdAt; }
+    public Instant getUpdatedAt() { return updatedAt; }
     public Status getStatus()   { return status; }
     public long getTotalRows()  { return totalRows; }
     public long getProcessedRows() { return processedRows.get(); }
     public String getResultPath() { return resultPath; }
     public String getErrorMessage() { return errorMessage; }
 
-    public void setStatus(Status s)             { this.status = s; }
+    public boolean isTerminal() {
+        return status == Status.COMPLETED || status == Status.FAILED;
+    }
+
+    public void setStatus(Status s) {
+        this.status = s;
+        this.updatedAt = Instant.now();
+    }
     void setTotalRows(long t)            { this.totalRows = t; }
     public void setResultPath(String p)         { this.resultPath = p; }
     void setErrorMessage(String m)       { this.errorMessage = m; }

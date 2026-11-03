@@ -1,9 +1,14 @@
 server:
   port: 8081
+  shutdown: graceful
   compression:
     enabled: true
 
 spring:
+  application:
+    name: portability-bff
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
   codec:
     max-in-memory-size: 64MB
   threads:
@@ -13,13 +18,27 @@ spring:
 bff:
   cors:
     allowed-origins: ${BFF_CORS_ALLOWED_ORIGINS:http://localhost:4200}
+  security:
+    # permit-all (dev) | jwt (OAuth2 resource server; exige issuer-uri)
+    mode: ${BFF_SECURITY_MODE:permit-all}
+  rate-limit:
+    requests-per-minute: ${BFF_RATE_LIMIT_PER_MINUTE:120}
   api:
     base-url: ${BFF_API_BASE_URL:http://localhost:8080}
     timeout-seconds: 60
+    # Mesma chave configurada em API_KEY na API (opcional).
+    key: ${BFF_API_KEY:}
 
 springdoc:
   swagger-ui:
     path: /swagger-ui.html
+
+logging:
+  level:
+    root: INFO
+    com.portabilidade: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{correlationId:-}] %logger{36} - %msg%n"
 
 # ── Fase 4: observabilidade ─────────────────────────────────────────────────
 management:

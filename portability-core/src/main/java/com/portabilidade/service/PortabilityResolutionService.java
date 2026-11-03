@@ -46,10 +46,16 @@ public class PortabilityResolutionService {
         log.info("Processando {} números...", rawNumbers.size());
 
         // 1. Normalizar POR POSIÇÃO (mapa por texto bruto colidia quando o mesmo
-        //    telefone aparecia formatado de formas diferentes ou duplicado)
-        List<Long> normalizedPerLine = new ArrayList<>(rawNumbers.size());
+        //    telefone aparecia formatado de formas diferentes ou duplicado).
+        //    cleanPerLine preserva 0800; normalizedPerLine (Long) só tem
+        //    assinantes consultáveis na base BIGINT.
+        List<String> cleanPerLine = new ArrayList<>(rawNumbers.size());
         for (String raw : rawNumbers) {
-            normalizedPerLine.add(normalizeOne(raw)); // null se inválido
+            cleanPerLine.add(normalizer.getCleanDigits(raw));
+        }
+        List<Long> normalizedPerLine = new ArrayList<>(rawNumbers.size());
+        for (String clean : cleanPerLine) {
+            normalizedPerLine.add(normalizer.normalize(clean));
         }
 
         // 2. Coletar números válidos para consulta em lote
@@ -83,26 +89,30 @@ public class PortabilityResolutionService {
         List<String> sources   = new ArrayList<>(rawNumbers.size());
 
         for (int idx = 0; idx < rawNumbers.size(); idx++) {
-            String raw = rawNumbers.get(idx);
+            String cleanDigits = cleanPerLine.get(idx);
+            boolean serviceNumber = normalizer.isServiceNumber(cleanDigits);
             Long normalized = normalizedPerLine.get(idx);
 
-            if (normalized == null) {
+            // Inválido = não é assinante nem 0800; 0800 segue para o fallback
+            // de prefixo sem perder o zero à esquerda.
+            if (normalized == null && !serviceNumber) {
                 operators.add(ProcessResult.NOT_IDENTIFIED);
                 sources.add("invalido");
                 continue;
             }
 
-            String byPortability = phoneToName.get(normalized);
-            if (byPortability != null) {
-                operators.add(byPortability);
-                sources.add("portabilidade");
-                continue;
+            if (normalized != null) {
+                String byPortability = phoneToName.get(normalized);
+                if (byPortability != null) {
+                    operators.add(byPortability);
+                    sources.add("portabilidade");
+                    continue;
+                }
             }
 
             // Fallback por prefixo (JsonPrefixResolver já tenta 7/6/5 dígitos nas
             // formas 10d e 11d internamente)
-            String cleanDigits = normalizer.getCleanDigits(raw);
-            String byPrefix = (cleanDigits != null) ? prefixResolver.resolve(cleanDigits) : null;
+            String byPrefix = cleanDigits != null ? prefixResolver.resolve(cleanDigits) : null;
             if (byPrefix != null) {
                 operators.add(byPrefix);
                 sources.add("prefixo");
@@ -122,11 +132,6 @@ public class PortabilityResolutionService {
                 portCount, prefixCount, notFound, invalid);
 
         return new ProcessResult(rawNumbers, operators, sources);
-    }
-
-    /** Normalização tolerante a null para uma única linha. */
-    private Long normalizeOne(String raw) {
-        return raw == null ? null : normalizer.normalize(raw);
     }
 
     /**

@@ -73,6 +73,14 @@ public class WebApiClient implements ApiClientPort {
     }
 
     @Override
+    public Mono<Void> deleteBatch(String jobId) {
+        return web.delete()
+                .uri("/api/v1/portabilidade/batch/{id}", jobId)
+                .retrieve()
+                .bodyToMono(Void.class);
+    }
+
+    @Override
     @SuppressWarnings("unchecked")
     public Mono<List<Map<String, String>>> operadoras() {
         return web.get()

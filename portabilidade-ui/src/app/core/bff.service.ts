@@ -53,7 +53,7 @@ export class BffService {
   }
 
   resumo(
-    consultas: { numero: string; operadora: string | null; fonte: string | null }[],
+    consultas: { operadora: string | null; fonte: string | null }[],
   ): Observable<ResumoDashboard> {
     return this.http.post<ResumoDashboard>(`${this.base}/dashboard/resumo`, { consultas });
   }
@@ -70,6 +70,10 @@ export class BffService {
 
   urlResultadoLote(jobId: string): string {
     return `${this.base}/batch/${jobId}/resultado`;
+  }
+
+  removerLote(jobId: string): Observable<void> {
+    return this.http.delete<void>(`${this.base}/batch/${jobId}`);
   }
 
   operadoras(): Observable<{ codigo: string; nome: string }[]> {

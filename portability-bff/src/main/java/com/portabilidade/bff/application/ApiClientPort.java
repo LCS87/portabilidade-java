@@ -19,6 +19,11 @@ public interface ApiClientPort {
 
     Mono<byte[]> batchResultCsv(String jobId);
 
+    /** Remove o job terminal e seu CSV na API core. */
+    default Mono<Void> deleteBatch(String jobId) {
+        return Mono.empty();
+    }
+
     /** Dicionário de operadoras servido pela própria API core (dict carregado no boot). */
     Mono<List<Map<String, String>>> operadoras();
 }

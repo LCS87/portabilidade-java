@@ -277,9 +277,16 @@ Formatos de número aceitos (serão normalizados):
 | `+55 11 98765-4321` | `11987654321` | Celular 11d |
 | `1133334444` | `1133334444` | Fixo 10d (mantido!) |
 | `551133334444` | `1133334444` | Fixo 10d |
+| `0800 123 4567` | `08001234567` | Serviço 0800 (preservado) |
 
 > **Importante:** números fixos de 10 dígitos **não** recebem o "9" — a base armazena
 > fixos e celulares em formatos diferentes, e inserir o "9" quebraria a busca.
+> Números `0800` são mantidos como `String` e resolvidos pela tabela de prefixos
+> (não passam por `Long`, que perderia o zero à esquerda).
+>
+> O fallback legado 11→10 dígitos (celular antigo sem o nono dígito) é opcional:
+> `LEGACY_MOBILE_FALLBACK=false` desliga a heurística e evita casar um celular
+> com um fixo real de mesmo sufixo. O padrão é `true` para compatibilidade.
 
 ---
 
@@ -343,9 +350,10 @@ mvn test
 ```
 
 Executa a suíte JUnit 5 de todos os módulos Maven. A contagem varia com a evolução
-do projeto (na Fase 0 são **91 testes**: core, adapters, batch, API e BFF), cobrindo
+do projeto (estado atual: **115 testes**: core, adapters, batch, API e BFF), cobrindo
 normalização, resolução por DuckDB, fallback de prefixo, números inválidos,
-preservação de fixos, streaming do batch e contratos API/BFF.
+preservação de fixos, CSV RFC 4180, segurança, TTL de jobs, streaming do batch e
+contratos API/BFF.
 
 Para o build completo com cobertura e smoke de contexto:
 
@@ -399,6 +407,7 @@ java -jar portability-api/target/portability-api-1.0.0-boot.jar
 | `POST` | `/api/v1/portabilidade/batch` | Upload multipart CSV/XLSX → retorna job ID (`202 Accepted`) |
 | `GET` | `/api/v1/portabilidade/batch/{id}` | Status/progresso do job |
 | `GET` | `/api/v1/portabilidade/batch/{id}/resultado` | Download do CSV de resultado |
+| `DELETE` | `/api/v1/portabilidade/batch/{id}` | Remove job terminal e seu CSV |
 
 Exemplo:
 
@@ -411,6 +420,36 @@ curl -s localhost:8080/api/v1/portabilidade/consultar \
 Erros seguem **RFC 7807 ProblemDetails** (`application/problem+json`) e o contrato
 OpenAPI 3 está em `/v3/api-docs`. Requisições são atendidas em **virtual threads**
 (Java 21) com compressão gzip habilitada.
+
+---
+
+## Segurança e operação
+
+A segurança é **opt-in**: o padrão de desenvolvimento sobe aberto, e produção deve
+ligar as chaves abaixo.
+
+| Variável | Onde | Efeito |
+|---|---|---|
+| `API_KEY` | API | Exige `X-API-Key` em `/api/**`. Vazio = desativado. |
+| `BFF_API_KEY` | BFF | Chave enviada pelo BFF à API (mesmo valor de `API_KEY`). |
+| `BFF_SECURITY_MODE` | BFF | `permit-all` (dev) ou `jwt` (OAuth2 resource server). |
+| `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI` | BFF | Issuer do IdP quando `BFF_SECURITY_MODE=jwt`. |
+| `BFF_RATE_LIMIT_PER_MINUTE` | BFF | Limite por IP (janela de 1 min); `0` desativa. |
+| `BATCH_TTL_MINUTES` | API | Retenção de jobs/CSVs terminais (padrão 1440). |
+| `BATCH_CLEANUP_INTERVAL_MS` | API | Intervalo da limpeza periódica (padrão 10 min). |
+| `LEGACY_MOBILE_FALLBACK` | API | `false` desliga o fallback 11→10 dígitos. |
+| `HEALTH_DUCKDB_REQUIRED` | API | `true` = readiness DOWN se a base DuckDB sumir. |
+| `FEATURE_BATCH_QUEUE` | API | `true` = fila RabbitMQ; `false` = executor local. |
+
+**Cabeçalhos de segurança:** API e BFF enviam `X-Content-Type-Options`,
+`X-Frame-Options`, `Referrer-Policy` e `Permissions-Policy`; o nginx da UI repete
+os headers. O BFF limita JSON/upload e devolve `429` com `Retry-After` quando o
+rate limit é excedido.
+
+**Correlation ID:** o cliente pode enviar `X-Correlation-Id` (formato seguro); a API
+gera um UUID quando ausente, devolve no header e inclui no MDC/log de acesso. Os
+logs registram método, path, status e duração — **sem query string e sem corpo**,
+para não vazar telefone (LGPD).
 
 ---
 
