@@ -59,6 +59,8 @@ services:
       LEGACY_MOBILE_FALLBACK: ${LEGACY_MOBILE_FALLBACK:-true}
       # Pool read-only; 0 = nº de CPUs (máx. 8).
       DUCKDB_POOL_SIZE: ${DUCKDB_POOL_SIZE:-0}
+      # Sidecar opcional de metadados (default: <duckdb>.metadata.json).
+      BASE_METADATA_PATH: ${BASE_METADATA_PATH:-}
       # Opcional: mesma chave em API_KEY (API) e BFF_API_KEY (BFF).
       API_KEY: ${API_KEY:-}
     volumes:

@@ -221,7 +221,7 @@ BFF WebFlux (portability-bff) ──HTTP──► API REST (portability-api)
 
 | Métrica | Hoje (2026-11-03) | Alvo |
 |---|---|---|
-| `mvn clean verify` | verde (116 testes) | verde em Windows/Linux |
+| `mvn clean verify` | verde (120 testes) | verde em Windows/Linux |
 | Boot da API | smoke test no CI | smoke test no CI |
 | Build Docker (batch/API/BFF/UI) | todos verdes | todos verdes no CI |
 | Fluxo de lote na UI | validado manualmente (upload → progresso → download) | E2E automatizado |
@@ -266,7 +266,7 @@ Ao final da Fase 0, o sistema estará **verde, buildável, executável e demonst
 
 | # | Item | Status | Evidência |
 |---|---|---|---|
-| 0.1 | Testes e build verdes | ✅ | `mvn -B -ntp clean verify` → 116 testes, 0 falhas |
+| 0.1 | Testes e build verdes | ✅ | `mvn -B -ntp clean verify` → 120 testes, 0 falhas |
 | 0.2 | Boot da API/BFF | ✅ | smoke `@SpringBootTest`; `/actuator/health` UP sem Rabbit |
 | 0.3 | Dockerfiles + compose | ✅ | `docker compose build`; stack API/BFF/UI/RabbitMQ validada |
 | 0.4 | Contrato do batch BFF↔UI | ✅ | records tipados (`jobId`, `status`, `processados`, `total`, `erros`, `progressoPct`) |
@@ -298,7 +298,7 @@ Ao final da Fase 0, o sistema estará **verde, buildável, executável e demonst
 ### Comandos de verificação
 
 ```powershell
-# Backend (116 testes)
+# Backend (120 testes)
 mvn -B -ntp clean verify
 
 # Frontend (6 testes headless + build de produção)
@@ -307,7 +307,7 @@ npm test -- --watch=false --browsers=ChromeHeadless
 npm run build -- --configuration production
 ```
 
-**Resultado:** backend `BUILD SUCCESS` (core 43, adapters 17, batch 6, API 32, BFF 18); UI `6 SUCCESS` e bundle inicial de 269,90 kB (77,28 kB transferidos).
+**Resultado:** backend `BUILD SUCCESS` (core 43, adapters 17, batch 6, API 36, BFF 18); UI `6 SUCCESS` e bundle inicial de 269,90 kB (77,28 kB transferidos).
 
 ---
 
@@ -327,7 +327,7 @@ entrega atual.
 | 2.2 Concorrência in-process | ✅ | Pool de conexões `access_mode=read_only`, remoção do `synchronized` global, `DUCKDB_POOL_SIZE`; teste com 16 consultas concorrentes e benchmark 100k em ~220 ms |
 | 2.4 K8s | 🟡 | PVC, initContainer que falha se a base sumir, API 1 réplica/Recreate, BFF/UI com HPA, Ingress, ConfigMap, Secret de exemplo, NetworkPolicy, probes e `securityContext` |
 | 2.3 Fila durável | ⬜ | Ainda usa job store em memória + RabbitMQ opcional; requer Redis/Postgres + object storage |
-| 2.5 Versionamento da base | ⬜ | Sem checksum/data ANS/rollback no PVC |
+| 2.5 Versionamento da base | 🟡 | Sidecar (`version`, `dataAns`, `checksumSha256`, `updatedAt`, `source`, `recordCount`), leitura em `/actuator/info` e script `scripts/base-metadata.ps1`; falta pipeline automático/rollback no PVC |
 | 2.6 Performance realista | ⬜ | Benchmark sintético; falta k6/JMH com base de 55,9 M |
 
 ### Validação K8s

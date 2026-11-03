@@ -350,7 +350,7 @@ mvn test
 ```
 
 Executa a suíte JUnit 5 de todos os módulos Maven. A contagem varia com a evolução
-do projeto (estado atual: **116 testes**: core, adapters, batch, API e BFF), cobrindo
+do projeto (estado atual: **120 testes**: core, adapters, batch, API e BFF), cobrindo
 normalização, resolução por DuckDB, fallback de prefixo, números inválidos,
 preservação de fixos, CSV RFC 4180, segurança, TTL de jobs, concorrência read-only,
 streaming do batch e contratos API/BFF.
@@ -439,6 +439,7 @@ ligar as chaves abaixo.
 | `BATCH_CLEANUP_INTERVAL_MS` | API | Intervalo da limpeza periódica (padrão 10 min). |
 | `LEGACY_MOBILE_FALLBACK` | API | `false` desliga o fallback 11→10 dígitos. |
 | `DUCKDB_POOL_SIZE` | API | Conexões read-only reutilizáveis; `0` = nº de CPUs (máx. 8). |
+| `BASE_METADATA_PATH` | API | Sidecar de metadados (default: `<duckdb>.metadata.json`). |
 | `HEALTH_DUCKDB_REQUIRED` | API | `true` = readiness DOWN se a base DuckDB sumir. |
 | `FEATURE_BATCH_QUEUE` | API | `true` = fila RabbitMQ; `false` = executor local. |
 
@@ -503,6 +504,40 @@ kubectl -n portabilidade get pods,hpa,ingress
 > A base é lida em `access_mode=read_only`; o índice deve existir no arquivo
 > (criado no provisionamento). O `initContainer` falha de forma explícita se a
 > base não estiver no PVC, em vez de subir um pod vazio.
+
+### Versionamento da base
+
+Gere o sidecar ao publicar uma nova base (o arquivo fica ao lado do `.duckdb`):
+
+```powershell
+.\scripts\base-metadata.ps1 `
+  -DuckDbPath .\base_portabilidade\portabilidade.duckdb `
+  -Version 2026-11-01 `
+  -DataAns 2026-11-01 `
+  -Source ans
+```
+
+O sidecar contém `version`, `dataAns`, `checksumSha256`, `updatedAt`, `source` e
+`recordCount`. A API lê o arquivo (ou `BASE_METADATA_PATH`) e expõe em
+`/actuator/info`:
+
+```json
+{
+  "base": {
+    "version": "2026-11-01",
+    "dataAns": "2026-11-01",
+    "checksumSha256": "...",
+    "updatedAt": "2026-11-03T12:00:00Z",
+    "source": "ans",
+    "recordCount": 55900000
+  }
+}
+```
+
+**Rollback:** mantenha a base anterior + sidecar; pare a API, troque os dois
+arquivos no PVC, suba novamente e confirme o `version`/`checksumSha256` em
+`/actuator/info`. O checksum é informativo; para verificá-lo manualmente use
+`Get-FileHash -Algorithm SHA256`.
 
 ---
 
