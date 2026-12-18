@@ -347,3 +347,41 @@ kubectl kustomize k8s | python -c "import sys,yaml; docs=list(yaml.safe_load_all
 2. Versionamento da base (2.5): checksum, data ANS e rollback.
 3. Performance realista (2.6): k6/JMH com base de produção.
 4. Se a escala horizontal da API for necessária, executar 2.1 (snapshot por pod).
+
+---
+
+## 11. Integração com `origin/main` — PRs #6–#8 (2026-12-18)
+
+A branch `integracao/fases-0-2-main` uniu as Fases 0–2 locais aos PRs automáticos
+já mergeados em `main`:
+
+| Origem | Entrega integrada |
+|---|---|
+| Local (`fase-0-verde-deployavel`) | Fases 0–2 (build/boot, CSV RFC 4180, LGPD na resposta, pool DuckDB, K8s, metadados da base) |
+| PR #6 | Aliases de telefone por igualdade estrita e validação de header no batch |
+| PR #7 | Auditoria LGPD com `PhoneMasker.maskForLog` e flag `LGPD_AUDIT_LOG` |
+| PR #8 | `RateLimitFilter` por IP na API (Bucket4j) e dependência `@playwright/test` (E2E ainda pendente) |
+
+**Resolução dos conflitos:** `PhoneMasker` passou a ter dois contratos explícitos —
+`mask` (resposta pública, DDD + 4 últimos) e `maskForLog` (auditoria, 4 primeiros +
+2 últimos); o CSV local (OpenCSV/RFC 4180) prevaleceu, mantendo os aliases estritos;
+`CoreConfig` e `PortabilityResolutionService` combinaram pool/fallback locais com a
+auditoria LGPD do remoto; `BatchExecutionServiceTest` incorporou os cenários de
+fixo portado e de header inválido do remoto.
+
+**Validação (2026-12-18):**
+
+```powershell
+mvn -B -ntp clean verify
+# BUILD SUCCESS — 128 testes (core 47, adapters 17, batch 6, API 40, BFF 18)
+# Checkstyle e JaCoCo ok
+
+cd portabilidade-ui
+npm test -- --watch=false --browsers=ChromeHeadless   # 6 SUCCESS
+npm run build -- --configuration production            # bundle inicial 269,90 kB
+```
+
+Pendências que seguem em aberto: configurar os testes E2E com Playwright (a
+dependência foi adicionada, mas não há config/specs), fila durável (2.3), pipeline
+de versionamento/rollback da base (2.5), performance realista (2.6), IdP real e
+rate limit distribuído.

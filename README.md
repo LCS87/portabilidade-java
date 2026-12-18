@@ -266,7 +266,8 @@ produção usa `bffBaseUrl: '/bff/v1'` (sem host fixo e sem CORS no browser).
 - **Coluna obrigatória de telefone.** Qualquer um destes nomes é aceito (case-insensitive,
   acentos ignorados):
   `telefone`, `fone`, `celular`, `numero`, `número`, `tel`, `phone`, `mobile`,
-  `msisdn`, `ddd_numero`, `nr_telefone`.
+  `msisdn`, `ddd_numero`, `nr_telefone`, `numero_telefone`, `telefone_fixo`,
+  `telefone_celular`, `fone_celular` (aliases comparados por igualdade estrita).
 
 Formatos de número aceitos (serão normalizados):
 
@@ -350,10 +351,10 @@ mvn test
 ```
 
 Executa a suíte JUnit 5 de todos os módulos Maven. A contagem varia com a evolução
-do projeto (estado atual: **120 testes**: core, adapters, batch, API e BFF), cobrindo
+do projeto (estado atual: **128 testes**: core 47, adapters 17, batch 6, API 40 e BFF 18), cobrindo
 normalização, resolução por DuckDB, fallback de prefixo, números inválidos,
-preservação de fixos, CSV RFC 4180, segurança, TTL de jobs, concorrência read-only,
-streaming do batch e contratos API/BFF.
+preservação de fixos, CSV RFC 4180, segurança, rate limit, mascaramento LGPD,
+TTL de jobs, concorrência read-only, streaming do batch e contratos API/BFF.
 
 Para o build completo com cobertura e smoke de contexto:
 
@@ -435,6 +436,10 @@ ligar as chaves abaixo.
 | `BFF_SECURITY_MODE` | BFF | `permit-all` (dev) ou `jwt` (OAuth2 resource server). |
 | `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI` | BFF | Issuer do IdP quando `BFF_SECURITY_MODE=jwt`. |
 | `BFF_RATE_LIMIT_PER_MINUTE` | BFF | Limite por IP (janela de 1 min); `0` desativa. |
+| `RATE_LIMIT_ENABLED` | API | Rate limit por IP na API (Bucket4j, padrão `true`). |
+| `RATE_LIMIT_CAPACITY` | API | Burst máximo por IP (padrão 60). |
+| `RATE_LIMIT_REFILL` | API | Reposição de tokens por segundo (padrão 10). |
+| `LGPD_AUDIT_LOG` | API | Registra amostra mascarada de números por lote na auditoria (padrão `true`). |
 | `BATCH_TTL_MINUTES` | API | Retenção de jobs/CSVs terminais (padrão 1440). |
 | `BATCH_CLEANUP_INTERVAL_MS` | API | Intervalo da limpeza periódica (padrão 10 min). |
 | `LEGACY_MOBILE_FALLBACK` | API | `false` desliga o fallback 11→10 dígitos. |
@@ -446,7 +451,13 @@ ligar as chaves abaixo.
 **Cabeçalhos de segurança:** API e BFF enviam `X-Content-Type-Options`,
 `X-Frame-Options`, `Referrer-Policy` e `Permissions-Policy`; o nginx da UI repete
 os headers. O BFF limita JSON/upload e devolve `429` com `Retry-After` quando o
-rate limit é excedido.
+rate limit é excedido. A API também limita requisições por IP com Bucket4j
+(`429` RFC 7807, `Retry-After`, `X-RateLimit-Limit`/`X-RateLimit-Remaining`),
+isentando `/actuator`, Swagger UI e `/v3/api-docs`.
+
+**LGPD e logs:** respostas públicas usam `PhoneMasker.mask` (DDD + últimos 4
+dígitos); logs de auditoria usam `PhoneMasker.maskForLog` (primeiros 4 + últimos
+2 dígitos, amostra de até 5 números por lote).
 
 **Correlation ID:** o cliente pode enviar `X-Correlation-Id` (formato seguro); a API
 gera um UUID quando ausente, devolve no header e inclui no MDC/log de acesso. Os

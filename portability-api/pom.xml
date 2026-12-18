@@ -55,6 +55,13 @@
             <artifactId>caffeine</artifactId>
         </dependency>
 
+        <!-- Fase 4: rate limiting por IP (Bucket4j + Caffeine schedule) -->
+        <dependency>
+            <groupId>com.bucket4j</groupId>
+            <artifactId>bucket4j-core</artifactId>
+            <version>8.10.1</version>
+        </dependency>
+
         <!-- Fase 4: observabilidade (Prometheus + Micrometer Tracing/OTel) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

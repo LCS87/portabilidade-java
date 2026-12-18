@@ -82,6 +82,14 @@ app:
       enabled: ${FEATURE_BATCH_QUEUE:false}
   features:
     cache-enabled: ${FEATURE_CACHE:true}
+  lgpd:
+    # Fase 4 / E7 (LGPD): registro de acesso com amostra mascarada nos logs de auditoria.
+    audit-log: ${LGPD_AUDIT_LOG:true}
+  ratelimit:
+    # Fase 4: rate limiting por IP (Bucket4j) na API pública.
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    capacity: ${RATE_LIMIT_CAPACITY:60}          # burst máximo por bucket
+    refill-per-second: ${RATE_LIMIT_REFILL:10}   # reposição contínua (tokens/s)
 
 logging:
   level:

@@ -26,6 +26,11 @@ public class PortabilityResolutionService {
     /** RN1 → nome da operadora, carregado do Operadoras.csv */
     private final Map<String, String> operatorsDict;
 
+    /** Amostra máxima de números mascarados registrada por lote na auditoria LGPD. */
+    private static final int AUDIT_SAMPLE = 5;
+    /** Flag de registro de acesso (auditoria LGPD) — habilitada via app.lgpd.audit-log. */
+    private boolean auditLog = true;
+
     public PortabilityResolutionService(PortabilityRepository repository,
                                         PrefixResolver prefixResolver,
                                         PhoneNormalizer normalizer,
@@ -131,7 +136,22 @@ public class PortabilityResolutionService {
         log.info("Resultado: portabilidade={}, prefixo={}, nao_identificado={}, invalido={}",
                 portCount, prefixCount, notFound, invalid);
 
+        // Fase 4 / LGPD: registro de acesso (auditoria) apenas com dados minimizados —
+        // contagem + números mascarados (nunca o telefone por extenso).
+        if (auditLog && !rawNumbers.isEmpty()) {
+            List<String> masked = new ArrayList<>(Math.min(rawNumbers.size(), AUDIT_SAMPLE));
+            for (int i = 0; i < Math.min(rawNumbers.size(), AUDIT_SAMPLE); i++) {
+                masked.add(PhoneMasker.maskForLog(rawNumbers.get(i)));
+            }
+            log.info("AUDITORIA acesso: {} numeros (amostra mascarada: {})", rawNumbers.size(), masked);
+        }
+
         return new ProcessResult(rawNumbers, operators, sources);
+    }
+
+    /** Habilita/desabilita o registro de acesso mascarado (auditoria LGPD). */
+    public void setAuditLog(boolean auditLog) {
+        this.auditLog = auditLog;
     }
 
     /**

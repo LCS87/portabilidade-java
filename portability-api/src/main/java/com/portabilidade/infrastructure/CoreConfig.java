@@ -72,6 +72,9 @@ public class CoreConfig {
     @Value("${app.data.duckdb-pool-size:0}")
     private int duckdbPoolSize;
 
+    @Value("${app.lgpd.audit-log:true}")
+    private boolean lgpdAuditLog;
+
     private DuckDbPortabilityRepository repositoryRef;
 
     private AppPaths paths() {
@@ -143,7 +146,11 @@ public class CoreConfig {
                                                                      PrefixResolver prefixResolver,
                                                                      PhoneNormalizer normalizer,
                                                                      Map<String, String> operatorsDict) {
-        return new PortabilityResolutionService(repository, prefixResolver, normalizer, operatorsDict);
+        PortabilityResolutionService service =
+                new PortabilityResolutionService(repository, prefixResolver, normalizer, operatorsDict);
+        // Fase 4 / LGPD: registro de acesso com números mascarados (configurável)
+        service.setAuditLog(lgpdAuditLog);
+        return service;
     }
 
     @Bean
