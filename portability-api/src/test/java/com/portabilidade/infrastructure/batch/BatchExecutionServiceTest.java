@@ -35,7 +35,11 @@ class BatchExecutionServiceTest {
     private static final class FakeRepo implements PortabilityRepository {
         @Override
         public Map<Long, String> findOperatorsByPhoneNumbers(List<Long> numbers) {
-            return numbers.contains(11999998888L) ? Map.of(11999998888L, "15") : Map.of();
+            // Celular portado + fixo portado (10 dígitos): cobre os dois comprimentos
+            java.util.Map<Long, String> m = new java.util.HashMap<>();
+            if (numbers.contains(11999998888L)) m.put(11999998888L, "15");
+            if (numbers.contains(1133334444L)) m.put(1133334444L, "15");
+            return m;
         }
     }
 
@@ -73,23 +77,32 @@ class BatchExecutionServiceTest {
 
     @Test
     void happyPathCompletesJobWithStreamingCsvAndTotals(@TempDir Path tmp) throws IOException {
-        Path in = writeCsv(tmp, "11999998888", "11999997777", "21999996666");
+        // 11999998888 e 1133334444: portados no repo fake (dicionário → VIVO)
+        // 11999997777: fallback por prefixo (FakePrefixResolver → CLARO)
+        // 21999996666: nao_identificado
+        Path in = writeCsv(tmp, "11999998888", "1133334444", "11999997777", "21999996666");
         BatchExecutionService svc = service(tmp, 1000, 1_000_000);
         BatchJob job = new BatchJob("job-1", "entrada.csv");
 
         svc.execute(job, in);
 
         assertEquals(BatchJob.Status.COMPLETED, job.getStatus(), job.getErrorMessage());
-        assertEquals(3, job.getTotalRows());
-        assertEquals(3, job.getProcessedRows());
+        assertEquals(4, job.getTotalRows());
+        assertEquals(4, job.getProcessedRows());
         assertNull(job.getErrorMessage());
         assertNotNull(job.getResultPath());
         List<String> lines = Files.readAllLines(Path.of(job.getResultPath()), StandardCharsets.UTF_8);
-        assertEquals(4, lines.size()); // header + 3 linhas
+        assertEquals(5, lines.size()); // header + 4 linhas
         assertEquals("telefone,operadora,fonte_consulta", lines.get(0));
         // RN1 "15" deve ser traduzido para o nome pelo dicionário (operatorsDict)
         assertTrue(lines.get(1).contains("VIVO"),
                 () -> "nome da operadora (dicionario) esperado na linha 2: " + lines.get(1));
+        assertTrue(lines.get(2).contains("VIVO,portabilidade"),
+                () -> "fixo portado (10 digitos) via dicionario esperado na linha 3: " + lines.get(2));
+        assertTrue(lines.get(3).contains("CLARO,prefixo"),
+                () -> "fallback por prefixo esperado na linha 4: " + lines.get(3));
+        assertTrue(lines.get(4).contains("nao_identificado"),
+                () -> "numero sem correspondencia esperado na linha 5: " + lines.get(4));
         // arquivo de upload é consumido/deletado ao final
         assertTrue(!Files.exists(in), "arquivo de entrada deve ser removido apos execucao");
     }
