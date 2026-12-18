@@ -51,6 +51,14 @@ class BatchExecutionServiceTest {
         }
     }
 
+    /** Dicionário RN1 → nome com as duas convenções de chave possíveis no CSV. */
+    private static Map<String, String> vivoDict() {
+        Map<String, String> m = new java.util.HashMap<>();
+        m.put("15", "VIVO");   // Operadoras_completo.csv (RN1 curto)
+        m.put("12345", "VIVO"); // Operadoras.csv (placeholder da Fase 0)
+        return m;
+    }
+
     /** ObjectProvider vazio: simula contexto sem actuator (meterRegistry ausente). */
     @SuppressWarnings("unchecked")
     private static final ObjectProvider<io.micrometer.core.instrument.MeterRegistry> NO_METRICS =
@@ -59,7 +67,7 @@ class BatchExecutionServiceTest {
     private static BatchExecutionService service(Path outDir, int chunkSize, long maxRows) {
         PortabilityResolutionService resolution = new PortabilityResolutionService(
                 new FakeRepo(), new FakePrefixResolver(), new PhoneNormalizer(),
-                Map.of("CLARO", "12", "VIVO", "15"));
+                vivoDict());
         List<InputFileReader> readers = List.of(new CsvInputReader());
         return new BatchExecutionService(readers, resolution, NO_METRICS,
                 outDir.toString(), chunkSize, maxRows);
